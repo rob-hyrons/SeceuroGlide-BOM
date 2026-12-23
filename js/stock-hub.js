@@ -33,15 +33,15 @@
 
   function extractPackCount(text) {
     const s = String(text || "");
-    let m = s.match(/(\d[\d,]*)\s*(?:per\s*pack|pack|pk)\b/i);
+    let m = s.match(/(\d[\d,]*)\s*(?:per\s*(?:pack|box)|pack|box|pk)\b/i);
     if (m) {
       const v = parseFloat(m[1].replace(/,/g, ""));
-      if (v > 0) return v;
+      if (v > 1) return v;
     }
-    m = s.match(/\bpack\s*(?:of\s*)?(\d[\d,]*)/i);
+    m = s.match(/\b(?:pack|box)\s*(?:of\s*)?(\d[\d,]*)/i);
     if (m) {
       const v = parseFloat(m[1].replace(/,/g, ""));
-      if (v > 0) return v;
+      if (v > 1) return v;
     }
     return 0;
   }
@@ -217,6 +217,7 @@
         const code = String(row[colRef] ?? "").trim().toUpperCase();
         if (!code) continue;
 
+        const desc = String(row[colDesc] ?? "").trim();
         const lengthM = num(row[colLength]);
         const cfName = String(row[colCfName] ?? "").trim();
         const cfDesc = String(row[colCfDesc] ?? "").trim();
@@ -232,14 +233,14 @@
         const entry = {
           format: "components",
           code,
-          desc: String(row[colDesc] ?? "").trim(),
+          desc,
           supplier: String(row[colFact] ?? "").trim(),
           lengthM,
           cfName,
           cfDesc,
           stockType: cfDesc || cfName,
           costEach,
-          packQty: extractPackCount(cfName) || extractPackCount(cfDesc),
+          packQty: extractPackCount(cfName) || extractPackCount(cfDesc) || extractPackCount(desc),
           unitWeight,
           weightPerMetre,
           allowPo: parseAllowFlag(row[colAllowPo])
@@ -260,19 +261,20 @@
         const code = String(row[colRef] ?? "").trim().toUpperCase();
         if (!code) continue;
 
+        const desc = String(row[colDesc] ?? "").trim();
         const stockType = String(row[colType] ?? "").trim();
         const entry = {
           format: "legacy",
           code,
-          desc: String(row[colDesc] ?? "").trim(),
+          desc,
           supplier: "",
           inStock: num(row[colInStock]),
-          lengthM: extractStockLengthM(row[colDesc]),
+          lengthM: extractStockLengthM(desc),
           cfName: stockType,
           cfDesc: stockType,
           stockType,
           costEach: num(row[colCost]),
-          packQty: extractPackCount(stockType),
+          packQty: extractPackCount(stockType) || extractPackCount(desc),
           unitWeight: 0,
           weightPerMetre: isPerMetreText(stockType),
           allowPo: parseAllowFlag(row[colAllowSales])
@@ -297,16 +299,14 @@
     if (!entry) return { unitCost: 0, note: "Not in SWS Stock Hub" };
 
     const totalGBP = entry.costEach;
-    const packQty = entry.packQty || extractPackCount(entry.cfName) || extractPackCount(entry.stockType);
+    const packQty = entry.packQty || extractPackCount(entry.cfName) || extractPackCount(entry.stockType) || extractPackCount(entry.desc);
     const mode = String(unitMode || "auto").toLowerCase();
 
-    if (mode === "per_pack" || (mode === "auto" && packQty > 0)) {
-      if (packQty > 0) {
-        return {
-          unitCost: Math.round((totalGBP / packQty) * 10000) / 10000,
-          note: `£${totalGBP.toFixed(2)} ÷ ${packQty}/pack`
-        };
-      }
+    if (mode !== "whole_pack" && mode !== "per_m" && packQty > 1) {
+      return {
+        unitCost: Math.round((totalGBP / packQty) * 1000000) / 1000000,
+        note: `£${totalGBP.toFixed(2)} ÷ ${packQty}/pack`
+      };
     }
 
     if (mode === "per_m") {
@@ -317,14 +317,14 @@
       const lenM = (entry.lengthM > 0 ? entry.lengthM : 0) || extractStockLengthM(entry.desc);
       if (lenM > 0) {
         return {
-          unitCost: Math.round((totalGBP / lenM) * 10000) / 10000,
+          unitCost: Math.round((totalGBP / lenM) * 1000000) / 1000000,
           note: `£${totalGBP.toFixed(2)} ÷ ${lenM}m`
         };
       }
     }
 
     return {
-      unitCost: Math.round(totalGBP * 10000) / 10000,
+      unitCost: Math.round(totalGBP * 1000000) / 1000000,
       note: `${entry.cfDesc || entry.stockType || "EACH"} (£${totalGBP.toFixed(2)})`
     };
   }
@@ -398,7 +398,6 @@
 
     slats.sort((a, b) => a.pricePerM - b.pricePerM);
 
-    // Collate into price tier groups
     const groups = [];
     if (slats.length) {
       let cur = [slats[0]];
@@ -480,11 +479,11 @@
          </div>`;
 
     const stockInfo = entry
-      ? `${entry.cfDesc || entry.stockType || "EACH"} • Cost: ${fmtGBP(entry.costEach, false)}${entry.unitWeight > 0 ? ` • ${entry.unitWeight.toFixed(3)} ${entry.weightPerMetre ? "kg/m" : "kg/ea"}` : ""}`
+      ? `${entry.cfDesc || entry.stockType || "EACH"} • Cost: ${fmtGBP(entry.costEach, false)}${entry.packQty > 1 ? ` (${entry.packQty}/pk)` : ""}${entry.unitWeight > 0 ? ` • ${entry.unitWeight.toFixed(3)} ${entry.weightPerMetre ? "kg/m" : "kg/ea"}` : ""}`
       : "Not found in SWS Stock Hub";
 
     const bomCost = lineMeta && lineMeta.unitCost !== undefined
-      ? `${fmtGBP(lineMeta.unitCost, false)} (${lineMeta.unitLabel || ""})`
+      ? `£${Number(lineMeta.unitCost).toFixed(lineMeta.unitCost > 0 && lineMeta.unitCost < 0.05 ? 5 : 2)} (${lineMeta.unitLabel || ""})`
       : "-";
 
     document.getElementById("partImageModalBody").innerHTML = `
@@ -501,7 +500,6 @@
     document.getElementById("partImageModal").classList.add("active");
   }
 
-  // Modal listeners
   const partModal = document.getElementById("partImageModal");
   const closePartModal = () => {
     if (partModal) partModal.classList.remove("active");
