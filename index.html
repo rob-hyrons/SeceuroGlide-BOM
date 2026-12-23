@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SWS Multi-Product Door BOM &amp; Pricing Matrix</title>
+  <link rel="stylesheet" href="styles.css?v=1" />
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <div class="brand-icon">SW</div>
+      <div>
+        <h1>SWS Multi-Product Door BOM &amp; Pricing Matrix</h1>
+      </div>
+    </div>
+    <div class="header-actions">
+      <div class="file-badge" id="fileStatusBadge">
+        <span class="dot"></span>
+        <span id="fileStatusText">Loading Recipes &amp; SWS Stock Hub...</span>
+      </div>
+      <input type="file" id="recipeInput" accept=".xlsx,.xls,.xlsm" style="display:none" />
+      <button type="button" class="btn btn-primary" id="importRecipeBtn">&#128194; Import Recipes (.xlsx)</button>
+      <button type="button" class="btn btn-dark" id="downloadRecipeTemplateBtn" title="Download current Product Recipes &amp; Lookup tables as an Excel (.xlsx) file">&#8681; Export Recipes (.xlsx)</button>
+      <button type="button" class="btn btn-teal" id="refreshStockBtn" title="Re-fetch latest prices, weights, images &amp; PDFs from SWS Stock Hub">&#8635; Refresh Stock</button>
+      <button type="button" class="btn btn-dark" id="openStockHubBtn" title="Open SWS Stock &amp; Information Hub in a new tab">Stock Hub &#8599;</button>
+      <div class="zoom-controls" title="Scale the matrix table in/out or fit to window">
+        <button type="button" class="btn btn-dark btn-zoom" id="zoomOutBtn" title="Zoom Out (-10%)">&minus;</button>
+        <button type="button" class="btn btn-dark btn-zoom-pct" id="zoomResetBtn" title="Reset Zoom to 100%">100%</button>
+        <button type="button" class="btn btn-dark btn-zoom" id="zoomInBtn" title="Zoom In (+10%)">+</button>
+        <button type="button" class="btn btn-dark" id="fitPageBtn">&#9974; Fit to Page</button>
+      </div>
+      <button type="button" class="btn btn-dark" id="exportGridBtn">&#8681; Export Grid CSV</button>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <div class="control-group">
+      <label for="productSelect">Product:</label>
+      <select id="productSelect"></select>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="control-group">
+      <label>Display:</label>
+      <div class="segmented" id="priceViewToggle">
+        <button type="button" class="seg-btn active" data-view="bom">BOM Cost</button>
+        <button type="button" class="seg-btn" data-view="net">Net Cost</button>
+        <button type="button" class="seg-btn" data-view="retail">Retail Price</button>
+        <button type="button" class="seg-btn" data-view="mfg">Mfg Time</button>
+      </div>
+    </div>
+
+    <div class="control-group">
+      <label for="marginPct">Margin %:</label>
+      <input type="number" id="marginPct" value="50" min="0" max="95" step="1" style="width:56px;" />
+    </div>
+
+    <div class="control-group">
+      <label for="discountPct">Cust. Disc %:</label>
+      <input type="number" id="discountPct" value="70" min="0" max="95" step="1" style="width:56px;" />
+    </div>
+
+    <div class="control-group" title="Hourly labour rate used to calculate Manufacturing Cost">
+      <label for="mfgHourlyRate">Mfg &pound;/hr:</label>
+      <input type="number" id="mfgHourlyRate" value="14" min="0" max="500" step="0.5" style="width:58px;" />
+    </div>
+
+    <label class="checkbox-label" title="Include theoretical bar/slat offcut waste in BOM totals">
+      <input type="checkbox" id="includeWaste" checked />
+      Waste
+    </label>
+
+    <div class="divider"></div>
+
+    <div class="control-group" id="slatColourGroup">
+      <label for="slatColourSelect">Slat Colour:</label>
+      <select id="slatColourSelect" style="max-width:250px;">
+        <option value="default">Default Slat</option>
+      </select>
+    </div>
+
+    <div class="divider"></div>
+
+    <!-- Product-specific controls (e.g. Box, Part Build, Motor Brand) injected here from Product_Options -->
+    <div id="dynamicOptionsHost" class="dynamic-options-host"></div>
+
+    <div class="divider"></div>
+
+    <label class="checkbox-label">
+      <input type="checkbox" id="customSizeToggle" />
+      Custom Size
+    </label>
+    <div class="custom-size-box hidden" id="customSizeBox">
+      <label for="customW" id="customWLbl" style="font-size:11px;font-weight:600;">W:</label>
+      <input type="number" id="customW" value="2500" min="800" max="7000" step="10" style="width:68px;" />
+      <label for="customH" id="customHLbl" style="font-size:11px;font-weight:600;">H:</label>
+      <input type="number" id="customH" value="2150" min="1000" max="5000" step="10" style="width:68px;" />
+      <button type="button" class="btn btn-primary" id="calcCustomBtn" style="padding:3px 9px;">View BOM</button>
+    </div>
+
+    <div class="tabs">
+      <button type="button" class="tab-btn active" data-tab="matrixPanel">Matrix</button>
+      <button type="button" class="tab-btn" data-tab="recipesPanel">Product Recipes &amp; Validator</button>
+      <button type="button" class="tab-btn" data-tab="stockPanel">SWS Stock Sync</button>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <div class="view-panel active" id="matrixPanel">
+      <div class="matrix-wrapper" id="matrixWrapper">
+        <table class="matrix" id="matrixTable"></table>
+      </div>
+    </div>
+
+    <div class="view-panel" id="recipesPanel">
+      <div class="inspector" id="recipesInspector"></div>
+    </div>
+
+    <div class="view-panel" id="stockPanel">
+      <div class="inspector" id="stockInspector"></div>
+    </div>
+
+    <aside class="drawer hidden" id="bomDrawer">
+      <div class="drawer-header">
+        <div>
+          <h2 id="drawerTitle">BOM Breakdown</h2>
+          <div class="subtitle" id="drawerSubtitle"></div>
+        </div>
+        <button type="button" class="btn" id="closeDrawerBtn">&times; Close</button>
+      </div>
+      <div class="drawer-body" id="drawerBody"></div>
+      <div class="drawer-footer">
+        <span id="drawerFooterNote" style="font-size:11px;color:var(--text-muted)"></span>
+        <div class="drawer-footer-btns">
+          <button type="button" class="btn btn-teal" id="openBomImageLayoutBtn">&#128444; BOM Image Layout</button>
+          <button type="button" class="btn btn-primary" id="exportSingleBomBtn">&#8681; Export This BOM (CSV)</button>
+          <button type="button" class="btn btn-dark" id="printBomPdfBtn" title="Print or Save Selected BOM as PDF">&#128424; Print / PDF</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<!-- BOM Image Layout Modal -->
+<div class="modal-backdrop" id="bomLayoutModal">
+  <div class="modal-card bom-layout-modal-card">
+    <div class="modal-header">
+      <h3 id="bomLayoutModalTitle">BOM Visual Image Layout</h3>
+      <button type="button" class="btn btn-dark" id="closeBomLayoutModalBtn">&times; Close</button>
+    </div>
+    <div class="modal-body" id="bomLayoutModalBody"></div>
+    <div class="modal-footer">
+      <span id="bomLayoutModalFooterNote" style="font-size:11.5px;color:var(--text-muted)">Click any part tile to view its full-size image, stock details &amp; PDF drawing</span>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <label class="checkbox-label" style="font-size:11.5px;">
+          <input type="checkbox" id="bomLayoutImagesOnlyToggle" />
+          Only show items with images
+        </label>
+        <button type="button" class="btn btn-dark" id="printBomLayoutBtn">&#128424; Print / PDF Layout</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Part Image & PDF Preview Modal -->
+<div class="modal-backdrop" id="partImageModal">
+  <div class="modal-card part-modal-card">
+    <div class="modal-header">
+      <h3 id="partImageModalTitle">Part Details</h3>
+      <button type="button" class="btn btn-dark" id="closePartImageModalBtn">&times; Close</button>
+    </div>
+    <div class="modal-body" id="partImageModalBody"></div>
+    <div class="modal-footer">
+      <span id="partImageModalFooterNote" style="font-size:11.5px;color:var(--text-muted)"></span>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button type="button" class="btn btn-primary hidden" id="openPartPdfFromModalBtn">&#128196; Open Drawing PDF</button>
+        <button type="button" class="btn btn-teal" id="assignPartImageFromModalBtn">&#128247; Edit in Stock Hub &#8599;</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="tooltip"></div>
+<div class="drop-overlay" id="dropOverlay">Drop Product-Recipes (.xlsx) or local Stock (.xlsx) workbook</div>
+<div id="printSheet" class="print-sheet" aria-hidden="true"></div>
+
+<script src="js/utils.js?v=1"></script>
+<script src="js/expr.js?v=1"></script>
+<script src="js/stock-hub.js?v=1"></script>
+<script src="js/recipe-loader.js?v=1"></script>
+<script src="js/bom-engine.js?v=1"></script>
+<script src="js/bom-image-layout.js?v=1"></script>
+<script src="js/ui-drawer.js?v=1"></script>
+<script src="js/ui-core.js?v=1"></script>
+</body>
+</html>
