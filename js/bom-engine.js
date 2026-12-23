@@ -99,7 +99,6 @@
       }
     }
 
-    // full_bar (or half_bar fallback when cut length > half bar)
     if (lenMm <= barMm) {
       const perBar = Math.max(1, Math.floor(barMm / lenMm));
       const barsNeeded = Math.ceil(qty / perBar);
@@ -162,7 +161,7 @@
     ctx.axleLen = Math.max(0, Math.round(Expr.evalNum(prod.axle_len_formula, ctx, inputW)));
     ctx.axleLength = ctx.axleLen;
 
-    // 3. Estimate curtain weight & torque for Motor / Axle / Safety Brake lookups
+    // 3. Estimate curtain weight & torque
     const slatSel = resolveSlatSelection(prod);
     const slatWeightPerM = slatSel.unitWeight || (StockHub.getStockEntry(slatSel.code)?.unitWeight || 0);
     const curtainWeightKg = ctx.slatQty * (ctx.curtainW / 1000) * slatWeightPerM;
@@ -247,10 +246,13 @@
       if (row.stock_code === "@SLAT_CODE" && slatSel.pricePerM > 0) {
         unitCost = slatSel.pricePerM;
         unitNote = `£${unitCost.toFixed(2)}/m`;
-      } else {
+      } else if (stockEntry) {
         const resCost = StockHub.resolveUnitCost(stockEntry, effMode);
         unitCost = resCost.unitCost;
         unitNote = resCost.note;
+      } else if (row.cost_fallback > 0) {
+        unitCost = row.cost_fallback;
+        unitNote = `Recipe fallback (£${unitCost.toFixed(2)})`;
       }
 
       const matCost = (effMode === "per_m" && lenMm > 0)
