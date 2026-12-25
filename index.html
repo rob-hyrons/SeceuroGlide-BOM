@@ -32,6 +32,7 @@
         <button type="button" class="btn btn-dark btn-zoom" id="zoomInBtn" title="Zoom In (+10%)">+</button>
         <button type="button" class="btn btn-dark" id="fitPageBtn">&#9974; Fit to Page</button>
       </div>
+      <button type="button" class="btn btn-teal" id="comparePricesBtn">&#9878; Compare Prices</button>
       <button type="button" class="btn btn-dark" id="exportGridBtn">&#8681; Export Grid CSV</button>
     </div>
   </header>
@@ -184,6 +185,53 @@
   </div>
 </div>
 
+<!-- Compare Prices Modal -->
+<div class="modal-backdrop" id="compareModal">
+  <div class="modal-card cmp-modal-card">
+    <div class="modal-header">
+      <div>
+        <h3 id="compareModalTitle">Price Comparison</h3>
+        <div id="compareModalSubtitle" class="cmp-header-sub"></div>
+      </div>
+      <button type="button" class="btn btn-dark" id="closeCompareModalBtn">&times; Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="cmp-toolbar">
+        <div class="control-group">
+          <label for="cmpSortBy">Compare &amp; Sort By:</label>
+          <select id="cmpSortBy">
+            <option value="bom">BOM Cost</option>
+            <option value="net">Net Cost</option>
+            <option value="retail">Retail Price</option>
+            <option value="mfg">Mfg Time</option>
+          </select>
+        </div>
+        <div class="control-group">
+          <label for="cmpScope">Options:</label>
+          <select id="cmpScope">
+            <option value="all">All Motors &amp; Controls</option>
+            <option value="motors">All Motors (Match Control)</option>
+            <option value="toolbar">1 Row Per Product (Match Toolbar)</option>
+          </select>
+        </div>
+        <span id="cmpCountText" class="cmp-count-text"></span>
+      </div>
+      <div class="cmp-table-wrap">
+        <table class="data-table cmp-table" id="compareTable"></table>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <div id="cmpFooterNote" class="cmp-footer-note">
+        Untick any row to hide it from the comparison &amp; recalculate step increases.
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button type="button" class="btn" id="cmpShowAllBtn">Show All</button>
+        <button type="button" class="btn btn-dark" id="cmpPrintBtn">&#128424; Print Comparison</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="tooltip"></div>
 <div class="drop-overlay" id="dropOverlay">Drop Product-Recipes (.xlsx) or local Stock (.xlsx) workbook</div>
 <div id="printSheet" class="print-sheet" aria-hidden="true"></div>
@@ -196,5 +244,6 @@
 <script src="js/bom-image-layout.js?v=1"></script>
 <script src="js/ui-drawer.js?v=1"></script>
 <script src="js/ui-core.js?v=1"></script>
+<script src="js/ui-compare.js?v=1"></script>
 </body>
 </html>
