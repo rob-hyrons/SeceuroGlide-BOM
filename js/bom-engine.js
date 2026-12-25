@@ -238,12 +238,16 @@
       const lenMm = Math.max(0, Expr.evalNum(row.len_formula_mm, ctx, 0));
       const stockEntry = StockHub.getStockEntry(code);
 
-      let effMode = row.unit_mode || "auto";
-      if (effMode === "auto") effMode = lenMm > 0 ? "per_m" : "per_each";
+let effMode = row.unit_mode || "auto";
+      const isIncluded = effMode === "included" || effMode === "no_cost";
+      if (effMode === "auto" || isIncluded) effMode = lenMm > 0 ? "per_m" : "per_each";
 
       let unitCost = 0;
       let unitNote = "";
-      if (row.stock_code === "@SLAT_CODE" && slatSel.pricePerM > 0) {
+      if (isIncluded) {
+        unitCost = 0;
+        unitNote = "Included in kit (£0.00)";
+      } else if (row.stock_code === "@SLAT_CODE" && slatSel.pricePerM > 0) {
         unitCost = slatSel.pricePerM;
         unitNote = `£${unitCost.toFixed(2)}/m`;
       } else if (stockEntry) {
