@@ -450,8 +450,12 @@
         const chk = SWS.Expr.validate(row[f]);
         if (!chk.ok) issues.push({ scope: row.product_id, item: `${row.stock_code} (${f})`, message: chk.error });
       });
-      if (!row.stock_code.startsWith("@") && SWS.state.stockMap.size > 0 && !SWS.StockHub.getStockEntry(row.stock_code) && !(row.cost_fallback > 0)) {
-        issues.push({ scope: row.product_id, item: row.stock_code, message: "Stock code not found in SWS Stock Hub (and no cost_fallback set)" });
+      if (!row.stock_code.startsWith("@") && SWS.state.stockMap.size > 0 && !(row.cost_fallback > 0)) {
+        const codes = row.stock_code.split("|").map(s => s.trim()).filter(Boolean);
+        const missing = codes.filter(c => !SWS.StockHub.getStockEntry(c));
+        if (missing.length) {
+          issues.push({ scope: row.product_id, item: missing.join(", "), message: "Stock code not found in SWS Stock Hub (and no cost_fallback set)" });
+        }
       }
     }
     return issues;

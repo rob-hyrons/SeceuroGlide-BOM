@@ -107,6 +107,48 @@
     return 0;
   }
 
+  function getBarMmForEntry(stockEntry, row, slatSel) {
+    if (stockEntry && stockEntry.lengthM > 0) return stockEntry.lengthM * 1000;
+    if (stockEntry && StockHub.extractStockLengthM) {
+      const parsed = StockHub.extractStockLengthM(stockEntry.desc);
+      if (parsed > 0) return parsed * 1000;
+    }
+    if (row.stock_bar_mm > 0) return row.stock_bar_mm;
+    if (row.stock_code === "@SLAT_CODE" && slatSel.stockStepMm > 0) return slatSel.stockStepMm * 2;
+    return 6000;
+  }
+
+  function pickBestBarCandidate(candidateCodes, qty, lenMm, effMode, row, slatSel) {
+    const clean = candidateCodes
+      .map(c => String(c || "").trim().toUpperCase())
+      .filter(c => c && c !== "-" && c !== "NONE");
+    if (!clean.length) return null;
+    if (clean.length === 1 || lenMm <= 0 || !row.waste_rule || row.waste_rule === "none") {
+      return { code: clean[0], barMm: 0, multiCount: clean.length };
+    }
+
+    let best = null;
+    for (const code of clean) {
+      const entry = StockHub.getStockEntry(code);
+      if (!entry && !(row.cost_fallback > 0)) continue;
+      const barMm = getBarMmForEntry(entry, row, slatSel);
+      const fitsSingle = lenMm <= barMm ? 0 : 1;
+      const wasteMm = computeOffcutWasteMm(qty, lenMm, barMm, row.waste_rule);
+      const unitCost = entry ? StockHub.resolveUnitCost(entry, effMode).unitCost : (row.cost_fallback || 0);
+      const trueBarCost = (qty * (lenMm / 1000) * unitCost) + ((wasteMm / 1000) * unitCost);
+
+      if (
+        !best ||
+        fitsSingle < best.fitsSingle ||
+        (fitsSingle === best.fitsSingle && wasteMm < best.wasteMm - 0.5) ||
+        (fitsSingle === best.fitsSingle && Math.abs(wasteMm - best.wasteMm) <= 0.5 && trueBarCost < best.trueBarCost)
+      ) {
+        best = { code, barMm, fitsSingle, wasteMm, trueBarCost, multiCount: clean.length };
+      }
+    }
+    return best || { code: clean[0], barMm: 0, multiCount: clean.length };
+  }
+
   function calculateBOM(inputW, inputH, opts) {
     const recipes = getRecipes();
     const prod = getProductById(opts.productId || SWS.state.activeProductId);
@@ -134,7 +176,8 @@
       curtainWeightKg: 0,
       torqueNm: 0,
       hasSafetyBrake: false,
-      hasSbShaft: false
+      hasSbShaft: false,
+      guideNeedsPC: true
     });
 
     // 1. Box / Endplate lookup
@@ -220,7 +263,24 @@
 
     // 6. Evaluate BOM Recipe Rows
     const prodRecipeRows = (recipes.bomRecipes || []).filter(r => r.product_id === prod.product_id || r.product_id === "*");
+
+    // Pre-resolve @GUIDE:PROFILE:MILLCODE tokens so ctx.guideNeedsPC is ready regardless of row order
+    const guideTokenMap = {};
+    if (StockHub.findGuideCandidates) {
+      for (const row of prodRecipeRows) {
+        if (row.stock_code.startsWith("@GUIDE:") && Expr.evalBool(row.condition, ctx)) {
+          const parts = row.stock_code.split(":");
+          const profKw = parts[1] || "";
+          const millDef = parts[2] || "";
+          const match = StockHub.findGuideCandidates(profKw, millDef, SWS.state.selectedSlatOption, slatSel.code);
+          guideTokenMap[row.stock_code] = match;
+          ctx.guideNeedsPC = match.needsPC;
+        }
+      }
+    }
+
     const lines = [];
+    const deferredPctRows = [];
     let materialTotal = 0;
     let wasteTotal = 0;
     let totalWeightKg = 0;
@@ -228,19 +288,33 @@
     prodRecipeRows.forEach((row, idx) => {
       if (!Expr.evalBool(row.condition, ctx)) return;
 
-      const resolvedCode = tokenMap[row.stock_code] !== undefined ? tokenMap[row.stock_code] : row.stock_code;
-      const code = String(resolvedCode || "").trim().toUpperCase();
-      if (!code || code === "-" || code === "NONE") return;
+      let candidateCodes;
+      if (guideTokenMap[row.stock_code]) {
+        candidateCodes = guideTokenMap[row.stock_code].codes;
+      } else {
+        const rawResolved = tokenMap[row.stock_code] !== undefined ? tokenMap[row.stock_code] : row.stock_code;
+        candidateCodes = String(rawResolved || "").split("|").map(s => s.trim().toUpperCase()).filter(Boolean);
+      }
+      if (!candidateCodes.length || candidateCodes[0] === "-" || candidateCodes[0] === "NONE") return;
 
       const qty = Math.max(0, Expr.evalNum(row.qty_formula, ctx, 0));
       if (qty <= 0) return;
 
       const lenMm = Math.max(0, Expr.evalNum(row.len_formula_mm, ctx, 0));
+      const rawMode = row.unit_mode || "auto";
+      const isIncluded = rawMode === "included" || rawMode === "no_cost";
+      let effMode = rawMode;
+      if (effMode === "auto" || isIncluded) effMode = lenMm > 0 ? "per_m" : "per_each";
+
+      const picked = pickBestBarCandidate(candidateCodes, qty, lenMm, effMode, row, slatSel);
+      if (!picked) return;
+      const code = picked.code;
       const stockEntry = StockHub.getStockEntry(code);
 
-let effMode = row.unit_mode || "auto";
-      const isIncluded = effMode === "included" || effMode === "no_cost";
-      if (effMode === "auto" || isIncluded) effMode = lenMm > 0 ? "per_m" : "per_each";
+      if (rawMode === "pct_bom" || rawMode === "pct_mat") {
+        deferredPctRows.push({ row, idx, code, pct: qty, lenMm, stockEntry });
+        return;
+      }
 
       let unitCost = 0;
       let unitNote = "";
@@ -259,6 +333,10 @@ let effMode = row.unit_mode || "auto";
         unitNote = `Recipe fallback (£${unitCost.toFixed(2)})`;
       }
 
+      if (picked.multiCount > 1 && picked.barMm > 0) {
+        unitNote += ` • Best fit ${(picked.barMm / 1000).toFixed(1)}m`;
+      }
+
       const matCost = (effMode === "per_m" && lenMm > 0)
         ? qty * (lenMm / 1000) * unitCost
         : qty * unitCost;
@@ -268,15 +346,9 @@ let effMode = row.unit_mode || "auto";
       let wasteRuleText = "No waste";
 
       if (lenMm > 0 && row.waste_rule && row.waste_rule !== "none") {
-        let barMm = row.stock_bar_mm || 0;
+        let barMm = picked.barMm > 0 ? picked.barMm : (row.stock_bar_mm || 0);
         if (barMm <= 0) {
-          if (row.stock_code === "@SLAT_CODE" && slatSel.stockStepMm > 0) {
-            barMm = slatSel.stockStepMm * 2;
-          } else if (stockEntry && stockEntry.lengthM > 0) {
-            barMm = stockEntry.lengthM * 1000;
-          } else {
-            barMm = 6000;
-          }
+          barMm = getBarMmForEntry(stockEntry, row, slatSel);
         }
         wasteMm = computeOffcutWasteMm(qty, lenMm, barMm, row.waste_rule);
         if (wasteMm > 0) {
@@ -315,6 +387,39 @@ let effMode = row.unit_mode || "auto";
         wasteMm,
         wasteRule: wasteRuleText,
         lineTotal,
+        weightKg,
+        ruleTag,
+        ruleClass
+      });
+    });
+
+    const prePkgBase = materialTotal + wasteTotal;
+    deferredPctRows.forEach(({ row, idx, code, pct, lenMm, stockEntry }) => {
+      const matCost = prePkgBase * (pct / 100);
+      const weightKg = StockHub.computeWeightKg(stockEntry, 1, lenMm);
+      materialTotal += matCost;
+      totalWeightKg += weightKg;
+
+      const ruleTag = row.rule_tag || "F";
+      const ruleClass = ruleTag === "W" ? "pill-w" : (ruleTag === "H" ? "pill-h" : (ruleTag === "W/H" ? "pill-l" : "pill-f"));
+      const desc = row.desc_override || (stockEntry && stockEntry.desc) || code;
+
+      lines.push({
+        lineKey: `${idx}:${code}`,
+        zone: row.zone || "Accessories",
+        group: row.group_label || row.zone || "Component",
+        code,
+        desc,
+        qty: 1,
+        lenMm,
+        unitCost: matCost,
+        unitLabel: `${pct}% BOM`,
+        unitNote: `${pct}% of £${prePkgBase.toFixed(2)}`,
+        matCost,
+        waste: 0,
+        wasteMm: 0,
+        wasteRule: "No waste",
+        lineTotal: matCost,
         weightKg,
         ruleTag,
         ruleClass

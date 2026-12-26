@@ -439,6 +439,70 @@
     return { slats, groups: mappedGroups };
   }
 
+  const COLOUR_RULES = [
+    { key: "mill",        re: /\b(?:mill(?:\s*finish)?|unpainted|raw)\b/i },
+    { key: "silver_grey", re: /\b(?:9006|9007|7035|7038|white\s*alum|silver|light\s*grey|agate)\b/i },
+    { key: "white",       re: /\b(?:9016|9010|traffic\s*white|white)\b/i },
+    { key: "cream",       re: /\b(?:9001|cream)\b/i },
+    { key: "anthracite",  re: /\b(?:7016|anthracite(?:\s*grey)?)\b/i },
+    { key: "black",       re: /\b(?:9005|jet\s*black|black)\b/i },
+    { key: "chartwell",   re: /\bchartwell\b/i },
+    { key: "rosewood",    re: /\b(?:rosewood|mahogany)\b/i },
+    { key: "oak",         re: /\b(?:golden\s*oak|irish\s*oak|oak)\b/i },
+    { key: "dark_brown",  re: /\b(?:8014|8017|8019|dark\s*brown|brown)\b/i },
+    { key: "green",       re: /\b(?:6005|6009|moss\s*green|fir\s*green|racing\s*green|green)\b/i },
+    { key: "burgundy",    re: /\b(?:3004|3005|burgundy|claret|wine\s*red)\b/i },
+    { key: "blue",        re: /\b(?:5011|5003|5010|navy|steel\s*blue|blue)\b/i }
+  ];
+
+  function extractCanonicalColour(desc, code) {
+    const cleanDesc = String(desc || "")
+      .replace(/\b(?:uph\d+|cd\d+|rv\d+|gu\d+|sl\d+)\b/gi, " ")
+      .replace(/\b\d+(?:\.\d+)?\s*m\b(?!m)/gi, " ");
+    for (const rule of COLOUR_RULES) {
+      if (rule.re.test(cleanDesc)) return rule.key;
+    }
+    const c = String(code || "").trim().toUpperCase();
+    if (/WH$/.test(c)) return "white";
+    if (/CR$/.test(c)) return "cream";
+    if (/AN$/.test(c)) return "anthracite";
+    if (/BK$/.test(c)) return "black";
+    if (/BR$/.test(c)) return "dark_brown";
+    return "";
+  }
+
+  function findGuideCandidates(profileKeyword, millCode, selectedSlatOpt, slatCode) {
+    const fallback = String(millCode || "").trim().toUpperCase();
+    const prof = String(profileKeyword || "").trim();
+    const profRe = prof ? new RegExp(prof.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") : null;
+
+    // Collated Colour Group selected -> cannot guarantee a pre-coated colour -> default to Mill + PC
+    let targetColour = "";
+    if (!String(selectedSlatOpt || "").startsWith("group:")) {
+      const slatEntry = getStockEntry(slatCode);
+      if (slatEntry) targetColour = extractCanonicalColour(slatEntry.desc, slatEntry.code);
+    }
+
+    const allGuides = profRe ? SWS.state.stockList.filter(e => {
+      if (!profRe.test(e.desc)) return false;
+      if (!e.allowPo || !(e.costEach > 0)) return false;
+      if (/^(?:BS|MK|NOTE|WI|EL|MT|EC)/i.test(e.code)) return false;
+      if (/\b(?:sample|spacer|note|pc\s*cost|brush|insert|cap|block|endlock|slat|lath)\b/i.test(e.desc)) return false;
+      return /\bguide\s*rail|guiderail\b/i.test(e.desc) || /^GU/i.test(e.code);
+    }) : [];
+
+    if (targetColour && targetColour !== "mill") {
+      const coated = allGuides.filter(g => extractCanonicalColour(g.desc, g.code) === targetColour);
+      if (coated.length) {
+        return { codes: coated.map(g => g.code), needsPC: false, matchedColour: targetColour };
+      }
+    }
+
+    const mills = allGuides.filter(g => extractCanonicalColour(g.desc, g.code) === "mill").map(g => g.code);
+    const millCodes = mills.length ? Array.from(new Set([fallback, ...mills].filter(Boolean))) : (fallback ? [fallback] : []);
+    return { codes: millCodes, needsPC: true, matchedColour: "mill" };
+  }
+
   function hasPartImage(code) {
     const key = String(code || "").trim().toUpperCase();
     return !!(key && SWS.state.imageMap[key]);
@@ -524,6 +588,9 @@
     resolveUnitCost,
     computeWeightKg,
     getSlatsForKeyword,
+    extractStockLengthM,
+    extractCanonicalColour,
+    findGuideCandidates,
     hasPartImage,
     getPartImageSrc,
     getPartPdfSrc,
