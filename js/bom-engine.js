@@ -87,6 +87,86 @@
     };
   }
 
+function resolveBestSlatForCurtain(prod, slatQty, curtainW) {
+    const baseSel = resolveSlatSelection(prod);
+    const selOpt = SWS.state.selectedSlatOption || "default";
+    if (selOpt.startsWith("group:")) {
+      return Object.assign({ isRollformer: false, barMm: baseSel.stockStepMm * 2, tooShort: false }, baseSel);
+    }
+
+    const activeSlats = SWS.state.slatList || [];
+    const slats = activeSlats.some(s => s.code === baseSel.code)
+      ? activeSlats
+      : StockHub.getSlatsForKeyword(prod.slat_filter_keyword || "").slats;
+
+    const baseEntry = StockHub.getStockEntry(baseSel.code);
+    const baseItem = slats.find(s => s.code === baseSel.code);
+    const targetColour = (baseItem && baseItem.canonicalColour) ||
+      (StockHub.extractCanonicalColour && baseEntry ? StockHub.extractCanonicalColour(baseEntry.desc, baseEntry.code) : "");
+
+    let candidates = targetColour
+      ? slats.filter(s => s.canonicalColour === targetColour)
+      : (baseItem ? [baseItem] : []);
+
+    if (!candidates.length && baseEntry) {
+      const lenM = baseEntry.lengthM > 1 ? baseEntry.lengthM : (StockHub.extractStockLengthM ? StockHub.extractStockLengthM(baseEntry.desc) : 0);
+      const isRf = /roll\s*former|rollformer|coil/i.test(baseEntry.desc);
+      candidates = [{
+        code: baseSel.code,
+        desc: baseEntry.desc,
+        displayColour: baseSel.label,
+        isRollformer: isRf,
+        barMm: isRf ? 0 : (lenM > 0 ? Math.round(lenM * 1000) : 7000),
+        stockStepMm: baseSel.stockStepMm,
+        pricePerM: baseSel.pricePerM,
+        unitWeight: baseSel.unitWeight
+      }];
+    }
+
+    const fitting = candidates.filter(s => s.isRollformer || s.barMm >= curtainW);
+    if (!fitting.length) {
+      const widest = candidates.slice().sort((a, b) => (b.barMm || 0) - (a.barMm || 0))[0];
+      if (widest && widest.barMm > 0 && curtainW > widest.barMm) {
+        return {
+          code: widest.code,
+          label: `${widest.displayColour} (${widest.code})`,
+          pricePerM: widest.pricePerM,
+          stockStepMm: widest.stockStepMm,
+          unitWeight: widest.unitWeight,
+          isRollformer: false,
+          barMm: widest.barMm,
+          tooShort: true
+        };
+      }
+      return Object.assign({ isRollformer: false, barMm: baseSel.stockStepMm * 2, tooShort: false }, baseSel);
+    }
+
+    let best = null;
+    for (const s of fitting) {
+      const wasteMm = s.isRollformer ? 0 : computeOffcutWasteMm(slatQty, curtainW, s.barMm, "half_bar");
+      const totalBarCost = (slatQty * (curtainW / 1000) * s.pricePerM) + ((wasteMm / 1000) * s.pricePerM);
+      if (
+        !best ||
+        wasteMm < best.wasteMm - 0.5 ||
+        (Math.abs(wasteMm - best.wasteMm) <= 0.5 && totalBarCost < best.totalBarCost)
+      ) {
+        best = { s, wasteMm, totalBarCost };
+      }
+    }
+
+    const chosen = best.s;
+    return {
+      code: chosen.code,
+      label: `${chosen.displayColour} (${chosen.code})`,
+      pricePerM: chosen.pricePerM,
+      stockStepMm: chosen.stockStepMm,
+      unitWeight: chosen.unitWeight,
+      isRollformer: !!chosen.isRollformer,
+      barMm: chosen.barMm || 0,
+      tooShort: false
+    };
+  }
+  
   function computeOffcutWasteMm(qty, lenMm, barMm, wasteRule) {
     if (qty <= 0 || lenMm <= 0 || barMm <= 0 || wasteRule === "none") return 0;
 
@@ -205,7 +285,10 @@
     ctx.axleLength = ctx.axleLen;
 
     // 3. Estimate curtain weight & torque
-    const slatSel = resolveSlatSelection(prod);
+    const slatSel = resolveBestSlatForCurtain(prod, ctx.slatQty, ctx.curtainW);
+    if (slatSel.tooShort) {
+      return { valid: false, reason: `exceeds_slat_width (max ${slatSel.barMm}mm)`, w: inputW, h: inputH };
+    }
     const slatWeightPerM = slatSel.unitWeight || (StockHub.getStockEntry(slatSel.code)?.unitWeight || 0);
     const curtainWeightKg = ctx.slatQty * (ctx.curtainW / 1000) * slatWeightPerM;
     ctx.curtainWeightKg = curtainWeightKg;
@@ -345,9 +428,12 @@
       let wasteCost = 0;
       let wasteRuleText = "No waste";
 
-      if (lenMm > 0 && row.waste_rule && row.waste_rule !== "none") {
-        let barMm = picked.barMm > 0 ? picked.barMm : (row.stock_bar_mm || 0);
-        if (barMm <= 0) {
+ const skipSlatWaste = row.stock_code === "@SLAT_CODE" && slatSel.isRollformer;
+      if (!skipSlatWaste && lenMm > 0 && row.waste_rule && row.waste_rule !== "none") {
+        let barMm = (row.stock_code === "@SLAT_CODE" && slatSel.barMm > 0)
+          ? slatSel.barMm
+          : (picked.barMm > 0 ? picked.barMm : (row.stock_bar_mm || 0));
+if (barMm <= 0) {
           barMm = getBarMmForEntry(stockEntry, row, slatSel);
         }
         wasteMm = computeOffcutWasteMm(qty, lenMm, barMm, row.waste_rule);
