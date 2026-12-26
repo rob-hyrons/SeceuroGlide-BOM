@@ -374,16 +374,22 @@
       if (entry.format === "legacy" && entry.inStock !== undefined && entry.inStock <= 0) continue;
       if (!(entry.costEach > 0)) continue;
 
-      const resolved = resolveUnitCost(entry, "per_m");
+const resolved = resolveUnitCost(entry, "per_m");
       const parsedLenM = extractStockLengthM(entry.desc);
-      const stockLenM = entry.lengthM > 1 ? entry.lengthM : (parsedLenM > 0 ? parsedLenM : 7);
-      const stockStepMm = Math.round((stockLenM * 1000) / 2);
+      const isRollformer = /roll\s*former|rollformer|coil/i.test(entry.desc) ||
+        (isPerMetreText(entry.cfDesc || entry.stockType) && !(entry.lengthM > 1) && !(parsedLenM > 0));
+      const stockLenM = isRollformer ? 0 : (entry.lengthM > 1 ? entry.lengthM : (parsedLenM > 0 ? parsedLenM : 0));
+      const barMm = isRollformer ? 0 : (stockLenM > 0 ? Math.round(stockLenM * 1000) : 7000);
+      const stockStepMm = barMm > 0 ? Math.round(barMm / 2) : 0;
 
       slats.push({
         code: entry.code,
         desc: entry.desc,
         colourName: cleanSlatColourName(entry.desc, kw),
+        canonicalColour: extractCanonicalColour(entry.desc, entry.code),
+        isRollformer,
         stockLenM,
+        barMm,
         stockStepMm,
         pricePerM: resolved.unitCost,
         unitWeight: entry.unitWeight
@@ -393,7 +399,8 @@
     const nameCounts = {};
     slats.forEach(s => { nameCounts[s.colourName] = (nameCounts[s.colourName] || 0) + 1; });
     slats.forEach(s => {
-      s.displayColour = nameCounts[s.colourName] > 1 ? `${s.colourName} (${s.stockLenM}m)` : s.colourName;
+      const lenTag = s.isRollformer ? "Rollformer" : (s.stockLenM > 0 ? `${s.stockLenM}m` : "7m");
+      s.displayColour = nameCounts[s.colourName] > 1 ? `${s.colourName} (${lenTag})` : s.colourName;
     });
 
     slats.sort((a, b) => a.pricePerM - b.pricePerM);
