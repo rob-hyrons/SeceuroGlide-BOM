@@ -440,3 +440,76 @@ table.cmp-table tr.cmp-best-row { background: #f8fafc; }
 .cmp-step-pill.up { background: #fef3c7; color: #92400e; }
 .cmp-vs-lowest { font-size: 10px; color: var(--text-muted); font-family: var(--mono); margin-top: 2px; }
 .cmp-footer-note { font-size: 11.5px; color: var(--text-muted); }
+
+/* ===== Factory Build Sheets ===== */
+.bs-drawer-queue {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding-right: 6px; margin-right: 2px; border-right: 1px solid var(--border);
+}
+.modal-card.bs-modal-card { width: 1220px; }
+.bs-controls-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+  padding-bottom: 10px; border-bottom: 1px solid var(--border-light);
+}
+.bs-job-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  background: #f8fafc; border: 1px solid var(--border-light); border-radius: 7px; padding: 7px 10px;
+}
+.bs-door-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a;
+  padding: 3px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 600;
+}
+.bs-door-chip input.bs-chip-qty { width: 42px; padding: 1px 4px; font-size: 11px; text-align: center; }
+.bs-door-chip button { border: none; background: transparent; color: #dc2626; font-weight: 700; cursor: pointer; font-size: 13px; padding: 0 2px; }
+.bs-preview-host { display: flex; flex-direction: column; gap: 16px; overflow: auto; max-height: 58vh; padding-right: 4px; }
+
+.bs-station-page {
+  border: 1px solid var(--border); border-radius: 8px; background: #fff; padding: 14px;
+}
+.bs-station-banner {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  padding: 8px 12px; border-radius: 6px; margin-bottom: 10px; border-left: 5px solid #0f172a;
+}
+.bs-station-banner.st-axle { background: #fef9c3; border-left-color: #ca8a04; color: #713f12; }
+.bs-station-banner.st-curtain { background: #e2e8f0; border-left-color: #475569; color: #0f172a; }
+.bs-station-banner.st-guide { background: #e0f2fe; border-left-color: #0284c7; color: #0c4a6e; }
+.bs-station-banner.st-accessories { background: #f1f5f9; border-left-color: #0f172a; color: #0f172a; }
+.bs-station-title { font-size: 15px; font-weight: 800; letter-spacing: 0.2px; }
+.bs-station-sub { font-size: 11px; opacity: 0.9; margin-top: 2px; }
+.bs-ord-box {
+  text-align: right; font-family: var(--mono); font-size: 11.5px;
+  background: rgba(255,255,255,0.78); padding: 4px 9px; border-radius: 5px; border: 1px solid rgba(15,23,42,0.15);
+}
+
+.bs-top-grid { display: grid; grid-template-columns: 245px 1fr; gap: 12px; align-items: start; margin-bottom: 10px; }
+@media (max-width: 900px) { .bs-top-grid { grid-template-columns: 1fr; } }
+.bs-diagram-box {
+  border: 1px solid var(--border-light); border-radius: 6px; background: #f8fafc;
+  padding: 6px; display: grid; place-items: center;
+}
+.bs-sec-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-muted); margin: 0 0 4px; }
+table.bs-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+table.bs-table th, table.bs-table td { border: 1px solid var(--border-light); padding: 4px 6px; text-align: left; vertical-align: middle; }
+table.bs-table th { background: #f8fafc; font-weight: 700; color: #334155; white-space: nowrap; }
+table.bs-table td.num, table.bs-table th.num { text-align: right; font-family: var(--mono); }
+table.bs-table td.ctr, table.bs-table th.ctr { text-align: center; }
+.bs-thumb { width: 32px; height: 26px; object-fit: contain; border: 1px solid #e2e8f0; border-radius: 3px; background: #fff; display: block; margin: 0 auto; }
+.bs-pick-box { display: inline-block; width: 14px; height: 14px; border: 1.5px solid #334155; border-radius: 2px; background: #fff; }
+.bs-door-tag {
+  display: inline-block; padding: 1px 5px; border-radius: 4px;
+  background: #dbeafe; color: #1e40af; font-family: var(--mono); font-size: 10px; font-weight: 700; margin-right: 2px;
+}
+
+@media print {
+  .bs-station-page {
+    border: none !important; padding: 0 !important; margin: 0 !important;
+    break-after: page; page-break-after: always;
+  }
+  .bs-station-page:last-child {
+    break-after: auto; page-break-after: auto;
+  }
+  .bs-top-grid { grid-template-columns: 220px 1fr !important; gap: 10px !important; }
+  table.bs-table { font-size: 9.6px !important; }
+  table.bs-table th, table.bs-table td { padding: 3px 4px !important; }
+}

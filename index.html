@@ -137,6 +137,12 @@
       <div class="drawer-footer">
         <span id="drawerFooterNote" style="font-size:11px;color:var(--text-muted)"></span>
         <div class="drawer-footer-btns">
+          <div class="bs-drawer-queue">
+            <label for="buildDoorQty" style="font-size:11px;font-weight:600;color:var(--text-muted);">Qty:</label>
+            <input type="number" id="buildDoorQty" value="1" min="1" max="99" style="width:46px;padding:3px 5px;" />
+            <button type="button" class="btn btn-green" id="addToBuildJobBtn" title="Add this configured door to the multi-door Factory Build Job">+ Add to Job</button>
+            <button type="button" class="btn btn-primary" id="openBuildSheetsBtn" title="View &amp; Print 4-station Factory Build Sheets">&#127981; Build Sheets</button>
+          </div>
           <button type="button" class="btn btn-teal" id="openBomImageLayoutBtn">&#128444; BOM Image Layout</button>
           <button type="button" class="btn btn-primary" id="exportSingleBomBtn">&#8681; Export This BOM (CSV)</button>
           <button type="button" class="btn btn-dark" id="printBomPdfBtn" title="Print or Save Selected BOM as PDF">&#128424; Print / PDF</button>
@@ -232,6 +238,57 @@
   </div>
 </div>
 
+<!-- Factory Build Sheets Modal -->
+<div class="modal-backdrop" id="buildSheetsModal">
+  <div class="modal-card bs-modal-card">
+    <div class="modal-header">
+      <div>
+        <h3>Factory Build Sheets &amp; Cut Lists</h3>
+        <div class="cmp-header-sub">Prints each build area on its own separate A4 sheet with cut dimensions &amp; order reference</div>
+      </div>
+      <button type="button" class="btn btn-dark" id="closeBuildSheetsModalBtn">&times; Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="bs-controls-bar">
+        <div class="control-group">
+          <label for="bsOrdNumber">ORD Number:</label>
+          <input type="text" id="bsOrdNumber" placeholder="e.g. ORD572326" style="width:130px;font-family:var(--mono);font-weight:600;" />
+        </div>
+        <div class="control-group">
+          <label for="bsCustRef">Customer / Ref:</label>
+          <input type="text" id="bsCustRef" placeholder="Optional reference" style="width:150px;" />
+        </div>
+        <div class="segmented" id="bsStationTabs">
+          <button type="button" class="seg-btn active" data-station="all">All 4 Stations</button>
+          <button type="button" class="seg-btn" data-station="axle">1. Axle &amp; Box</button>
+          <button type="button" class="seg-btn" data-station="curtain">2. Curtain</button>
+          <button type="button" class="seg-btn" data-station="guide">3. Guides</button>
+          <button type="button" class="seg-btn" data-station="accessories">4. Accessories</button>
+        </div>
+        <label class="checkbox-label" style="font-size:11.5px;">
+          <input type="checkbox" id="bsShowPhotosToggle" checked />
+          Part Photos
+        </label>
+        <label class="checkbox-label" style="font-size:11.5px;">
+          <input type="checkbox" id="bsIncludeEmptyToggle" />
+          Empty Stations
+        </label>
+      </div>
+
+      <div class="bs-job-bar" id="bsJobBar"></div>
+      <div class="bs-preview-host" id="bsPreviewHost"></div>
+    </div>
+    <div class="modal-footer">
+      <span id="bsFooterNote" class="cmp-footer-note">Each active station prints on a separate A4 page.</span>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button type="button" class="btn" id="bsAddCurrentBtn">+ Add Current Drawer Door</button>
+        <button type="button" class="btn btn-danger" id="bsClearJobBtn">Clear Job</button>
+        <button type="button" class="btn btn-dark" id="bsPrintBtn">&#128424; Print Build Sheets (PDF)</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="tooltip"></div>
 <div class="drop-overlay" id="dropOverlay">Drop Product-Recipes (.xlsx) or local Stock (.xlsx) workbook</div>
 <div id="printSheet" class="print-sheet" aria-hidden="true"></div>
@@ -245,5 +302,6 @@
 <script src="js/ui-drawer.js?v=1"></script>
 <script src="js/ui-core.js?v=1"></script>
 <script src="js/ui-compare.js?v=1"></script>
+<script src="js/ui-build-sheets.js?v=1"></script>
 </body>
 </html>
