@@ -515,3 +515,20 @@ table.bs-table td.ctr, table.bs-table th.ctr { text-align: center; }
   table.bs-table { font-size: 9.6px !important; }
   table.bs-table th, table.bs-table td { padding: 3px 4px !important; }
 }
+/* ===== Admin Mode & Drag-and-Drop Zones ===== */
+.btn-admin-unlocked { background: #15803d !important; border-color: #16a34a !important; color: #fff !important; }
+.bom-admin-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  background: #fefce8; border: 1px solid #fde047; border-radius: 8px; padding: 8px 12px;
+}
+.bom-admin-bar-left { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.bom-admin-bar-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bom-move-notice {
+  background: #eff6ff; border: 1px solid #93c5fd; color: #1e3a8a;
+  border-radius: 7px; padding: 7px 11px; font-size: 12px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+}
+.zone-part-tile.is-draggable { cursor: grab; border-style: dashed; border-color: #60a5fa; }
+.zone-part-tile.is-draggable:active { cursor: grabbing; }
+.zone-part-tile.is-dragging { opacity: 0.4; }
+.zone-card.drop-hover { outline: 3px dashed #2563eb; outline-offset: 2px; background: #eff6ff; }

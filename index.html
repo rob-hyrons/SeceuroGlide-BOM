@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SWS Multi-Product Door BOM &amp; Pricing Matrix</title>
-  <link rel="stylesheet" href="styles.css?v=1" />
+  <link rel="stylesheet" href="styles.css?v=2" />
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -22,8 +22,8 @@
         <span id="fileStatusText">Loading Recipes &amp; SWS Stock Hub...</span>
       </div>
       <input type="file" id="recipeInput" accept=".xlsx,.xls,.xlsm" style="display:none" />
-      <button type="button" class="btn btn-primary" id="importRecipeBtn">&#128194; Import Recipes (.xlsx)</button>
-      <button type="button" class="btn btn-dark" id="downloadRecipeTemplateBtn" title="Download current Product Recipes &amp; Lookup tables as an Excel (.xlsx) file">&#8681; Export Recipes (.xlsx)</button>
+      <button type="button" class="btn btn-primary hidden" id="importRecipeBtn" data-admin-only="true">&#128194; Import Recipes (.xlsx)</button>
+      <button type="button" class="btn btn-dark hidden" id="downloadRecipeTemplateBtn" data-admin-only="true" title="Download current Product Recipes &amp; Lookup tables as an Excel (.xlsx) file">&#8681; Export Recipes (.xlsx)</button>
       <button type="button" class="btn btn-teal" id="refreshStockBtn" title="Re-fetch latest prices, weights, images &amp; PDFs from SWS Stock Hub">&#8635; Refresh Stock</button>
       <button type="button" class="btn btn-dark" id="openStockHubBtn" title="Open SWS Stock &amp; Information Hub in a new tab">Stock Hub &#8599;</button>
       <div class="zoom-controls" title="Scale the matrix table in/out or fit to window">
@@ -34,6 +34,7 @@
       </div>
       <button type="button" class="btn btn-teal" id="comparePricesBtn">&#9878; Compare Prices</button>
       <button type="button" class="btn btn-dark" id="exportGridBtn">&#8681; Export Grid CSV</button>
+      <button type="button" class="btn btn-dark" id="adminModeBtn" title="Unlock Admin Mode (Edit Zones, Import &amp; Export Recipes)">&#128274; Admin</button>
     </div>
   </header>
 
@@ -105,7 +106,7 @@
 
     <div class="tabs">
       <button type="button" class="tab-btn active" data-tab="matrixPanel">Matrix</button>
-      <button type="button" class="tab-btn" data-tab="recipesPanel">Product Recipes &amp; Validator</button>
+      <button type="button" class="tab-btn hidden" data-tab="recipesPanel" data-admin-only="true">Product Recipes &amp; Validator</button>
       <button type="button" class="tab-btn" data-tab="stockPanel">SWS Stock Sync</button>
     </div>
   </div>
@@ -289,16 +290,36 @@
   </div>
 </div>
 
+<!-- Admin PIN Modal -->
+<div class="modal-backdrop" id="adminPinModal">
+  <div class="modal-card" style="width:360px;">
+    <div class="modal-header">
+      <h3>Unlock Admin Mode</h3>
+      <button type="button" class="btn btn-dark" id="closeAdminPinModalBtn">&times;</button>
+    </div>
+    <form id="adminPinForm" class="modal-body" style="gap:10px;">
+      <label for="adminPinInput" style="font-size:12px;font-weight:600;color:var(--text-muted);">Enter Admin PIN to enable zone editing &amp; recipe import/export:</label>
+      <input type="password" id="adminPinInput" inputmode="numeric" autocomplete="off" placeholder="Enter PIN" style="font-size:15px;padding:7px 10px;letter-spacing:3px;" />
+      <div id="adminPinError" class="hidden" style="color:#dc2626;font-size:11.5px;font-weight:600;">Incorrect PIN. Try again.</div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+        <button type="button" class="btn" id="cancelAdminPinBtn">Cancel</button>
+        <button type="submit" class="btn btn-primary">Unlock</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <div id="tooltip"></div>
 <div class="drop-overlay" id="dropOverlay">Drop Product-Recipes (.xlsx) or local Stock (.xlsx) workbook</div>
 <div id="printSheet" class="print-sheet" aria-hidden="true"></div>
 
 <script src="js/utils.js?v=1"></script>
 <script src="js/expr.js?v=1"></script>
-<script src="js/stock-hub.js?v=2"></script>
-<script src="js/recipe-loader.js?v=2"></script>
-<script src="js/bom-engine.js?v=2"></script>
-<script src="js/bom-image-layout.js?v=1"></script>
+<script src="js/stock-hub.js?v=3"></script>
+<script src="js/recipe-loader.js?v=3"></script>
+<script src="js/bom-engine.js?v=3"></script>
+<script src="js/ui-admin.js?v=1"></script>
+<script src="js/bom-image-layout.js?v=2"></script>
 <script src="js/ui-drawer.js?v=1"></script>
 <script src="js/ui-core.js?v=1"></script>
 <script src="js/ui-compare.js?v=1"></script>
