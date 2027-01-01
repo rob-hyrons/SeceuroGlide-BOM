@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SWS Multi-Product Door BOM &amp; Pricing Matrix</title>
-  <link rel="stylesheet" href="styles.css?v=2" />
+  <link rel="stylesheet" href="styles.css?v=3" />
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -309,6 +309,166 @@
   </div>
 </div>
 
+<!-- Confirm Delete Popup (Yes / No) -->
+<div class="modal-backdrop" id="confirmDeleteModal">
+  <div class="modal-card" style="width:420px;">
+    <div class="modal-header">
+      <h3>Confirm Delete Item</h3>
+      <button type="button" class="btn btn-dark" id="closeConfirmDeleteBtn">&times;</button>
+    </div>
+    <div class="modal-body" style="gap:12px;">
+      <div id="confirmDeleteMsg" style="font-size:13px;line-height:1.45;color:var(--text);">
+        Are you sure you want to delete this item?
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn" id="confirmDeleteNoBtn">No, Keep Item</button>
+        <button type="button" class="btn btn-danger" id="confirmDeleteYesBtn">Yes, Delete</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- GUI Add BOM Recipe Item Modal -->
+<div class="modal-backdrop" id="addRecipeItemModal">
+  <div class="modal-card" style="width:660px;">
+    <div class="modal-header">
+      <h3>Add New BOM Recipe Item</h3>
+      <button type="button" class="btn btn-dark" id="closeAddRecipeModalBtn">&times;</button>
+    </div>
+    <form id="addRecipeForm" class="modal-body" style="gap:12px;">
+      <div class="rec-form-grid">
+        <div class="rec-field">
+          <label for="addRecProduct">Product Scope</label>
+          <select id="addRecProduct"></select>
+        </div>
+        <div class="rec-field">
+          <label for="addRecZone">Build Zone</label>
+          <select id="addRecZone">
+            <option value="Axle & Box">Axle &amp; Box</option>
+            <option value="Curtain">Curtain</option>
+            <option value="Guides">Guides</option>
+            <option value="Accessories">Accessories</option>
+          </select>
+        </div>
+        <div class="rec-field">
+          <label for="addRecGroup">Group Label</label>
+          <input type="text" id="addRecGroup" placeholder="e.g. Curtain, Fixing, Axle, Guide" value="Accessories" />
+        </div>
+        <div class="rec-field">
+          <label for="addRecCode">Stock Code (or @Token)</label>
+          <input type="text" id="addRecCode" list="stockHubCodeList" placeholder="Search code or type e.g. WI022WS" required />
+        </div>
+        <div class="rec-field rec-span-2">
+          <div id="addRecStockPreview" class="rec-stock-preview">Type a stock code above to preview SWS Stock Hub details.</div>
+        </div>
+        <div class="rec-field rec-span-2">
+          <label for="addRecDesc">Description Override (optional)</label>
+          <input type="text" id="addRecDesc" placeholder="Leave blank to use Stock Hub description" />
+        </div>
+        <div class="rec-field">
+          <label for="addRecCondPreset">Rule / Condition Preset</label>
+          <select id="addRecCondPreset">
+            <option value="always">Always (All Builds)</option>
+            <option value='build == "none"'>Full Door only (build == "none")</option>
+            <option value='build != "axle_only"'>Full Door + Curtain Only (build != "axle_only")</option>
+            <option value='build != "curtain_only"'>Full Door + Axle Only (build != "curtain_only")</option>
+            <option value='build == "none" && box != "none"'>Half or Full Box (box != "none")</option>
+            <option value='build == "none" && box == "full"'>Full Box only (box == "full")</option>
+            <option value="custom">Custom formula...</option>
+          </select>
+        </div>
+        <div class="rec-field">
+          <label for="addRecCond">Condition Formula</label>
+          <input type="text" id="addRecCond" value="always" />
+        </div>
+        <div class="rec-field">
+          <label for="addRecQtyPreset">Qty Formula Preset</label>
+          <select id="addRecQtyPreset">
+            <option value="">-- Quick pick or type formula --</option>
+            <option value="1">1 (Fixed)</option>
+            <option value="2">2 (Fixed pair)</option>
+            <option value="slatQty">slatQty (1 per slat)</option>
+            <option value="ceil(slatQty / 2) * 2">ceil(slatQty / 2) * 2 (Even endlocks)</option>
+            <option value="floor(slatQty / 2) * 2">floor(slatQty / 2) * 2 (Compact endlocks)</option>
+            <option value="max(2, ceil(curtainW / 700))">max(2, ceil(curtainW / 700)) (Straps)</option>
+            <option value="2 * ceil(GH / 400)">2 * ceil(GH / 400) (Guide cover caps)</option>
+          </select>
+        </div>
+        <div class="rec-field">
+          <label for="addRecQty">Qty Formula</label>
+          <input type="text" id="addRecQty" value="1" required />
+        </div>
+        <div class="rec-field">
+          <label for="addRecLenPreset">Cut Length Preset (mm)</label>
+          <select id="addRecLenPreset">
+            <option value="">-- Quick pick or type formula --</option>
+            <option value="0">0 (Not cut to length)</option>
+            <option value="curtainW">curtainW</option>
+            <option value="GH">GH (Guide Height)</option>
+            <option value="axleLen">axleLen</option>
+            <option value="OW - 6">OW - 6 (Compact box)</option>
+            <option value="OW - 7">OW - 7 (LT box)</option>
+          </select>
+        </div>
+        <div class="rec-field">
+          <label for="addRecLen">Length Formula (mm)</label>
+          <input type="text" id="addRecLen" value="0" required />
+        </div>
+        <div class="rec-field">
+          <label for="addRecUnitMode">Unit Mode</label>
+          <select id="addRecUnitMode">
+            <option value="auto">auto (by length)</option>
+            <option value="per_each">per_each</option>
+            <option value="per_m">per_m</option>
+            <option value="direct_m">direct_m (use Stock cost as £/m)</option>
+            <option value="whole_pack">whole_pack</option>
+            <option value="included">included (£0.00 in kit)</option>
+            <option value="pct_bom">pct_bom (% of BOM)</option>
+          </select>
+        </div>
+        <div class="rec-field">
+          <label for="addRecWaste">Waste Rule</label>
+          <select id="addRecWaste">
+            <option value="none">none</option>
+            <option value="half_bar">half_bar</option>
+            <option value="full_bar">full_bar</option>
+          </select>
+        </div>
+        <div class="rec-field">
+          <label for="addRecBarMm">Stock Bar (mm, 0 = auto)</label>
+          <input type="number" id="addRecBarMm" value="0" min="0" step="10" />
+        </div>
+        <div class="rec-field">
+          <label for="addRecFallback">Cost Fallback (&pound;)</label>
+          <input type="number" id="addRecFallback" value="0" min="0" step="0.001" />
+        </div>
+        <div class="rec-field">
+          <label for="addRecRuleTag">Rule Tag</label>
+          <select id="addRecRuleTag">
+            <option value="F">F (Fixed)</option>
+            <option value="W">W (Width)</option>
+            <option value="H">H (Height)</option>
+            <option value="W/H">W/H (Width &amp; Height)</option>
+          </select>
+        </div>
+        <div class="rec-field">
+          <label for="addRecNotes">Notes</label>
+          <input type="text" id="addRecNotes" placeholder="Optional note" />
+        </div>
+      </div>
+
+      <div id="addRecError" class="hidden" style="color:#dc2626;font-size:12px;font-weight:600;"></div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:6px;border-top:1px solid var(--border-light);">
+        <button type="button" class="btn" id="cancelAddRecipeBtn">Cancel</button>
+        <button type="submit" class="btn btn-primary">+ Add to BOM Recipes</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<datalist id="stockHubCodeList"></datalist>
+
 <div id="tooltip"></div>
 <div class="drop-overlay" id="dropOverlay">Drop Product-Recipes (.xlsx) or local Stock (.xlsx) workbook</div>
 <div id="printSheet" class="print-sheet" aria-hidden="true"></div>
@@ -318,10 +478,10 @@
 <script src="js/stock-hub.js?v=3"></script>
 <script src="js/recipe-loader.js?v=3"></script>
 <script src="js/bom-engine.js?v=3"></script>
-<script src="js/ui-admin.js?v=1"></script>
-<script src="js/bom-image-layout.js?v=2"></script>
+<script src="js/ui-admin.js?v=2"></script>
+<script src="js/bom-image-layout.js?v=3"></script>
 <script src="js/ui-drawer.js?v=1"></script>
-<script src="js/ui-core.js?v=1"></script>
+<script src="js/ui-core.js?v=2"></script>
 <script src="js/ui-compare.js?v=1"></script>
 <script src="js/ui-build-sheets.js?v=1"></script>
 </body>
