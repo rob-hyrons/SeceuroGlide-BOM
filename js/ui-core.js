@@ -287,15 +287,29 @@
     }
   }
 
-  function renderRecipesInspector() {
-    const host = document.getElementById("recipesInspector");
-    if (!host) return;
-    const recipes = Engine.getRecipes();
-    const prod = Engine.getProductById(SWS.state.activeProductId);
-    if (!prod) return;
+  function getRecipeStatusHtml(r) {
+    const isTok = r.stock_code.startsWith("@");
+    const condOk = SWS.Expr.validate(r.condition).ok;
+    const qtyOk = SWS.Expr.validate(r.qty_formula).ok;
+    const lenOk = SWS.Expr.validate(r.len_formula_mm).ok;
+    if (!condOk || !qtyOk || !lenOk) {
+      return { ok: false, html: `<span class="pill pill-err">Formula Error</span>` };
+    }
+    if (isTok) return { ok: true, html: `<span class="pill pill-l">Lookup Token</span>` };
+    const codes = r.stock_code.split("|").map(s => s.trim()).filter(Boolean);
+    const entries = codes.map(c => StockHub.getStockEntry(c)).filter(Boolean);
+    if (entries.length === codes.length && entries.length > 0) {
+      return { ok: true, html: `<span class="pill pill-ok">Matched (£${entries[0].costEach.toFixed(2)})</span>` };
+    }
+    if (r.cost_fallback > 0) {
+      return { ok: true, html: `<span class="pill pill-f">Fallback (£${Number(r.cost_fallback).toFixed(2)})</span>` };
+    }
+    return { ok: false, html: `<span class="pill pill-err">Missing in Hub</span>` };
+  }
 
+  function buildValidatorHtml(recipes, prod) {
     const issues = Recipes.validateRecipes(recipes, prod.product_id);
-    const valHtml = issues.length
+    return issues.length
       ? `<div class="card" style="border-color:#fca5a5;background:#fef2f2;">
            <h3 style="color:#991b1b;">Recipe Validator Warnings (${issues.length})</h3>
            <table class="data-table">
@@ -306,39 +320,97 @@
       : `<div class="lookup-topbar" style="background:#ecfdf5;border-color:#a7f3d0;">
            <div class="info" style="color:#065f46;"><strong>&#10003; Recipe Validator Passed for ${escapeHtml(prod.product_name)}</strong>All formulas and stock codes matched cleanly against SWS Stock Hub.</div>
          </div>`;
+  }
 
-    const prodRecipes = recipes.bomRecipes.filter(r => r.product_id === prod.product_id || r.product_id === "*");
+  function renderRecipesInspector() {
+    const host = document.getElementById("recipesInspector");
+    if (!host) return;
+    const recipes = Engine.getRecipes();
+    const prod = Engine.getProductById(SWS.state.activeProductId);
+    if (!prod) return;
+    if (SWS.Admin && SWS.Admin.populateStockDatalist) SWS.Admin.populateStockDatalist();
+
+    const allRecipes = recipes.bomRecipes || [];
+    const prodRecipes = allRecipes.filter(r => r.product_id === prod.product_id || r.product_id === "*");
     const prodEp = recipes.boxEndplates.filter(r => r.product_id === prod.product_id);
     const prodMotors = recipes.motors.filter(r => r.product_id === prod.product_id);
     const prodAxles = recipes.axlesSb.filter(r => r.product_id === prod.product_id);
 
+    const zones = ["Axle & Box", "Curtain", "Guides", "Accessories"];
+    const unitModes = ["auto", "per_each", "per_m", "direct_m", "whole_pack", "included", "pct_bom"];
+    const wasteRules = ["none", "half_bar", "full_bar"];
+    const ruleTags = ["F", "W", "H", "W/H"];
+
     host.innerHTML = `
       <div class="lookup-topbar">
         <div class="info">
-          <strong>Product Recipe &amp; Lookup Inspector — ${escapeHtml(prod.product_name)}</strong>
-          Edit these tables in Excel (click <strong>Export Recipes (.xlsx)</strong> to download, then drop your edited <code>Product-Recipes.xlsx</code> onto this window or save it at <code>data/Product-Recipes.xlsx</code>).
+          <strong>Product Recipe Editor &amp; Validator — ${escapeHtml(prod.product_name)}</strong>
+          Edit any <code>BOM_Recipes</code> field inline below, add/delete lines, then export directly as an updated <strong>.xlsx</strong> or <strong>CSV</strong>.
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary" id="recipesAddRowBtn">+ Add Recipe Row</button>
+          <button type="button" class="btn btn-dark" id="recipesExportCsvBtn">&#8681; Export Product CSV</button>
+          <button type="button" class="btn btn-green" id="recipesExportXlsxBtn">&#8681; Export Recipes (.xlsx)</button>
         </div>
       </div>
-      ${valHtml}
+      <div id="recipesValHost">${buildValidatorHtml(recipes, prod)}</div>
       <div class="card">
-        <h3>BOM_Recipes (${prodRecipes.length} rows) <span class="sub">Zone &bull; Stock Code &bull; Condition &bull; Qty &amp; Length Formulas</span></h3>
-        <table class="data-table">
-          <thead><tr><th>Zone</th><th>Group</th><th>Stock Code</th><th>Condition</th><th>Qty Formula</th><th>Length (mm)</th><th>Unit / Waste</th><th>SWS Stock Status</th></tr></thead>
-          <tbody>
+        <h3>BOM_Recipes (${prodRecipes.length} rows) <span class="sub">Inline Editor &bull; Changes update Matrix &amp; Exports immediately</span></h3>
+        <table class="data-table recipe-edit-table">
+          <thead>
+            <tr>
+              <th>Zone</th>
+              <th>Group</th>
+              <th>Stock Code</th>
+              <th>Condition</th>
+              <th>Qty Formula</th>
+              <th>Length (mm)</th>
+              <th>Unit Mode</th>
+              <th>Waste</th>
+              <th class="num">Bar (mm)</th>
+              <th class="num">Fallback &pound;</th>
+              <th>Rule</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="recipesBomTbody">
             ${prodRecipes.map(r => {
-              const isTok = r.stock_code.startsWith("@");
-              const entry = !isTok ? StockHub.getStockEntry(r.stock_code) : null;
-              const ok = isTok || !!entry;
+              const gIdx = allRecipes.indexOf(r);
+              const st = getRecipeStatusHtml(r);
               return `
-                <tr class="${ok ? "" : "err-row"}">
-                  <td><strong>${escapeHtml(r.zone)}</strong></td>
-                  <td>${escapeHtml(r.group_label)}</td>
-                  <td><code><strong>${escapeHtml(r.stock_code)}</strong></code></td>
-                  <td><code>${escapeHtml(r.condition || "always")}</code></td>
-                  <td><code>${escapeHtml(r.qty_formula)}</code></td>
-                  <td><code>${escapeHtml(r.len_formula_mm)}</code></td>
-                  <td>${escapeHtml(r.unit_mode)} / ${escapeHtml(r.waste_rule)}</td>
-                  <td>${isTok ? `<span class="pill pill-l">Lookup Token</span>` : (entry ? `<span class="pill pill-ok">Matched (£${entry.costEach.toFixed(2)})</span>` : `<span class="pill pill-err">Missing in Hub</span>`)}</td>
+                <tr class="${st.ok ? "" : "err-row"}" data-recipe-idx="${gIdx}">
+                  <td style="min-width:105px;">
+                    <select data-rec-field="zone">
+                      ${zones.map(z => `<option value="${escapeHtml(z)}" ${r.zone === z ? "selected" : ""}>${escapeHtml(z)}</option>`).join("")}
+                      ${!zones.includes(r.zone) ? `<option value="${escapeHtml(r.zone)}" selected>${escapeHtml(r.zone)}</option>` : ""}
+                    </select>
+                  </td>
+                  <td style="min-width:85px;"><input type="text" data-rec-field="group_label" value="${escapeHtml(r.group_label)}" /></td>
+                  <td style="min-width:118px;"><input type="text" class="rec-mono" data-rec-field="stock_code" list="stockHubCodeList" value="${escapeHtml(r.stock_code)}" /></td>
+                  <td style="min-width:165px;"><input type="text" class="rec-mono" data-rec-field="condition" value="${escapeHtml(r.condition || "always")}" /></td>
+                  <td style="min-width:125px;"><input type="text" class="rec-mono" data-rec-field="qty_formula" value="${escapeHtml(r.qty_formula)}" /></td>
+                  <td style="min-width:95px;"><input type="text" class="rec-mono" data-rec-field="len_formula_mm" value="${escapeHtml(r.len_formula_mm)}" /></td>
+                  <td style="min-width:92px;">
+                    <select data-rec-field="unit_mode">
+                      ${unitModes.map(u => `<option value="${escapeHtml(u)}" ${r.unit_mode === u ? "selected" : ""}>${escapeHtml(u)}</option>`).join("")}
+                      ${!unitModes.includes(r.unit_mode) ? `<option value="${escapeHtml(r.unit_mode)}" selected>${escapeHtml(r.unit_mode)}</option>` : ""}
+                    </select>
+                  </td>
+                  <td style="min-width:82px;">
+                    <select data-rec-field="waste_rule">
+                      ${wasteRules.map(w => `<option value="${escapeHtml(w)}" ${r.waste_rule === w ? "selected" : ""}>${escapeHtml(w)}</option>`).join("")}
+                    </select>
+                  </td>
+                  <td style="width:68px;"><input type="number" class="rec-mono" data-rec-field="stock_bar_mm" min="0" step="10" value="${r.stock_bar_mm || 0}" style="text-align:right;" /></td>
+                  <td style="width:70px;"><input type="number" class="rec-mono" data-rec-field="cost_fallback" min="0" step="0.001" value="${r.cost_fallback || 0}" style="text-align:right;" /></td>
+                  <td style="width:62px;">
+                    <select data-rec-field="rule_tag">
+                      ${ruleTags.map(t => `<option value="${escapeHtml(t)}" ${r.rule_tag === t ? "selected" : ""}>${escapeHtml(t)}</option>`).join("")}
+                    </select>
+                  </td>
+                  <td class="rec-status-cell" style="white-space:nowrap;">${st.html}</td>
+                  <td><button type="button" class="btn-icon-del" data-rec-del="${gIdx}" title="Delete row">&times;</button></td>
                 </tr>
               `;
             }).join("")}
@@ -382,7 +454,9 @@
     const referencedCodes = new Set();
     const r = Engine.getRecipes();
     r.bomRecipes.filter(x => x.product_id === prod.product_id || x.product_id === "*").forEach(x => {
-      if (!x.stock_code.startsWith("@")) referencedCodes.add(x.stock_code);
+      if (!x.stock_code.startsWith("@")) {
+        x.stock_code.split("|").map(c => c.trim()).filter(Boolean).forEach(c => referencedCodes.add(c));
+      }
     });
     r.boxEndplates.filter(x => x.product_id === prod.product_id).forEach(x => {
       [x.endplate_code, x.box_top_code, x.box_bot_code].forEach(c => { if (c) referencedCodes.add(c); });
@@ -449,7 +523,97 @@
     renderMatrix();
   }
 
-  // Event wiring
+  // Inline editing & actions inside Product Recipes & Validator tab
+  const recipesInspectorEl = document.getElementById("recipesInspector");
+
+  function handleRecipeCellEdit(e, isCommit) {
+    const inp = e.target.closest("[data-rec-field]");
+    if (!inp) return;
+    const tr = inp.closest("tr[data-recipe-idx]");
+    if (!tr) return;
+    const idx = parseInt(tr.dataset.recipeIdx, 10);
+    const row = (Engine.getRecipes().bomRecipes || [])[idx];
+    if (!row) return;
+
+    const field = inp.dataset.recField;
+    let val = inp.value;
+    if (field === "stock_bar_mm" || field === "cost_fallback") {
+      row[field] = SWS.num(val);
+    } else if (field === "stock_code") {
+      const upper = String(val || "").trim().toUpperCase();
+      row[field] = upper;
+      if (isCommit) inp.value = upper;
+    } else {
+      row[field] = String(val || "").trim();
+    }
+
+    if (field === "condition" || field === "qty_formula" || field === "len_formula_mm") {
+      const chk = SWS.Expr.validate(row[field]);
+      inp.classList.toggle("rec-bad", !chk.ok);
+    }
+
+    const st = getRecipeStatusHtml(row);
+    tr.classList.toggle("err-row", !st.ok);
+    const stCell = tr.querySelector(".rec-status-cell");
+    if (stCell) stCell.innerHTML = st.html;
+
+    const prod = Engine.getProductById(SWS.state.activeProductId);
+    const valHost = document.getElementById("recipesValHost");
+    if (prod && valHost) valHost.innerHTML = buildValidatorHtml(Engine.getRecipes(), prod);
+
+    document.getElementById("fileStatusBadge")?.classList.add("dirty");
+    renderMatrix();
+    if (SWS.ImageLayout && SWS.ImageLayout.refreshIfOpen) SWS.ImageLayout.refreshIfOpen();
+  }
+
+  recipesInspectorEl?.addEventListener("input", e => {
+    if (e.target.tagName === "INPUT") handleRecipeCellEdit(e, false);
+  });
+  recipesInspectorEl?.addEventListener("change", e => handleRecipeCellEdit(e, true));
+
+  recipesInspectorEl?.addEventListener("click", e => {
+    if (e.target.closest("#recipesAddRowBtn")) {
+      SWS.Admin?.openAddRecipeModal({ productId: SWS.state.activeProductId, zone: "Accessories" }, () => {
+        renderRecipesInspector();
+        renderMatrix();
+        SWS.ImageLayout?.refreshIfOpen?.();
+      });
+      return;
+    }
+    if (e.target.closest("#recipesExportCsvBtn")) {
+      const prodId = SWS.state.activeProductId;
+      const rows = (Engine.getRecipes().bomRecipes || []).filter(r => r.product_id === prodId);
+      const header = ["product_id", "zone", "group_label", "stock_code", "desc_override", "condition", "qty_formula", "len_formula_mm", "unit_mode", "waste_rule", "stock_bar_mm", "cost_fallback", "rule_tag", "notes"];
+      SWS.downloadCSV(`BOM_Recipes-${prodId}.csv`, [
+        header,
+        ...rows.map(r => [r.product_id, r.zone, r.group_label, r.stock_code, r.desc_override, r.condition, r.qty_formula, r.len_formula_mm, r.unit_mode, r.waste_rule, r.stock_bar_mm, r.cost_fallback, r.rule_tag, r.notes])
+      ]);
+      return;
+    }
+    if (e.target.closest("#recipesExportXlsxBtn")) {
+      Recipes.exportRecipesXlsx();
+      return;
+    }
+    const delBtn = e.target.closest("button[data-rec-del]");
+    if (delBtn) {
+      const idx = parseInt(delBtn.dataset.recDel, 10);
+      const list = Engine.getRecipes().bomRecipes || [];
+      const row = list[idx];
+      if (!row) return;
+      SWS.Admin?.openDeleteRecipeModal(row, () => {
+        const curIdx = list.indexOf(row);
+        if (curIdx >= 0) {
+          list.splice(curIdx, 1);
+          document.getElementById("fileStatusBadge")?.classList.add("dirty");
+          renderRecipesInspector();
+          renderMatrix();
+          SWS.ImageLayout?.refreshIfOpen?.();
+        }
+      });
+    }
+  });
+
+  // Toolbar & Matrix Event wiring
   document.getElementById("productSelect").addEventListener("change", e => {
     SWS.state.activeProductId = e.target.value;
     SWS.state.selectedCell = null;
@@ -500,7 +664,6 @@
     });
   });
 
-  // Custom Size
   const customToggle = document.getElementById("customSizeToggle");
   const customBox = document.getElementById("customSizeBox");
   const runCustom = () => {
@@ -525,7 +688,6 @@
     document.getElementById(id).addEventListener("keydown", e => { if (e.key === "Enter") runCustom(); });
   });
 
-  // Zoom / Fit / Export Grid
   document.getElementById("fitPageBtn").addEventListener("click", () => {
     SWS.state.fitPageActive = !SWS.state.fitPageActive;
     if (!SWS.state.fitPageActive) SWS.state.tableZoom = 1;
@@ -563,7 +725,6 @@
     SWS.downloadCSV(`${prod.product_id}-${view}-grid.csv`, rows);
   });
 
-  // Import/Export Recipes & Refresh Stock Hub
   const recipeInput = document.getElementById("recipeInput");
   document.getElementById("importRecipeBtn").addEventListener("click", () => recipeInput.click());
   recipeInput.addEventListener("change", e => {
@@ -599,7 +760,6 @@
     global.open(StockHub.HUB_BASE_URL, "_blank", "noopener");
   });
 
-  // Drag & Drop (auto-detects Recipe .xlsx vs Emergency Stock .xlsx)
   const dropOverlay = document.getElementById("dropOverlay");
   window.addEventListener("dragover", e => {
     if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
@@ -633,7 +793,6 @@
     reader.readAsArrayBuffer(file);
   });
 
-  // Matrix Hover & Click
   const matrixTable = document.getElementById("matrixTable");
   const tooltip = document.getElementById("tooltip");
   let lastHoverCol = null;
@@ -695,6 +854,7 @@
     getGlobalOptions,
     applyTableScale,
     renderMatrix,
+    renderRecipesInspector,
     refreshAll
   };
 

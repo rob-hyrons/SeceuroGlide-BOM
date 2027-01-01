@@ -7,7 +7,7 @@
 
   let editZonesEnabled = false;
   let dragLineKey = "";
-  let lastMoveNotice = null; // { code, targetZone, row, suggestedCondition }
+  let lastMoveNotice = null;
 
   function isAdminUnlocked() {
     return !!(SWS.Admin && SWS.Admin.isAdmin());
@@ -92,12 +92,7 @@
 
   function classifyBomItems(res) {
     const drawerState = SWS.state.drawerState;
-    const zones = {
-      axle: [],
-      curtain: [],
-      guide: [],
-      accessories: []
-    };
+    const zones = { axle: [], curtain: [], guide: [], accessories: [] };
 
     (res.lines || []).forEach(l => {
       if (drawerState.deselectedKeys.has(l.lineKey)) return;
@@ -126,10 +121,7 @@
   }
 
   function renderZoneCardHtml(title, cssClass, targetZone, items, imagesOnly, editActive) {
-    const filtered = imagesOnly
-      ? items.filter(it => StockHub.hasPartImage(it.code))
-      : items;
-
+    const filtered = imagesOnly ? items.filter(it => StockHub.hasPartImage(it.code)) : items;
     const zoneWeightKg = filtered.reduce((sum, it) => sum + (Number(it.weightKg) || 0), 0);
     const weightBadge = zoneWeightKg > 0 ? `${zoneWeightKg.toFixed(2)} kg &bull; ` : "";
 
@@ -144,27 +136,39 @@
             ? `<img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(code)}" draggable="false" />`
             : `<span class="zone-part-noimg">No Image</span>`;
 
-          const canDrag = editActive && !!it.recipeRow;
+          const canEdit = editActive && !!it.recipeRow;
+          const delBtn = canEdit
+            ? `<button type="button" class="tile-del-btn" data-del-line-key="${escapeHtml(it.lineKey)}" title="Delete item from recipe">&times;</button>`
+            : "";
+
           return `
             <div role="button" tabindex="0"
-              class="zone-part-tile ${canDrag ? "is-draggable" : ""}"
-              ${canDrag ? 'draggable="true"' : ""}
+              class="zone-part-tile ${canEdit ? "is-draggable" : ""}"
+              ${canEdit ? 'draggable="true"' : ""}
               data-part-code="${escapeHtml(code)}"
               data-line-key="${escapeHtml(it.lineKey || "")}"
-              title="${canDrag ? "Drag to move to another zone, or click to view details" : `${escapeHtml(code)} — ${escapeHtml(it.desc)}`}">
+              title="${canEdit ? "Drag to move zone, click × to delete, or click tile for details" : `${escapeHtml(code)} — ${escapeHtml(it.desc)}`}">
+              ${delBtn}
               <div class="zone-part-img-box">${mediaHtml}</div>
               <div class="zone-part-code">${escapeHtml(code)}</div>
               <div class="zone-part-meta">Qty ${it.qty}${lenText}${wtText}<br>${escapeHtml(it.desc)}</div>
             </div>
           `;
         }).join("")
-      : `<div style="padding:12px;font-size:11.5px;color:var(--text-muted);">${imagesOnly ? "No items with uploaded images in this section yet." : (editActive ? "Drop parts here to move them to " + escapeHtml(targetZone) + "." : "No active items in this section.")}</div>`;
+      : `<div style="padding:12px;font-size:11.5px;color:var(--text-muted);">${imagesOnly ? "No items with uploaded images in this section yet." : (editActive ? "Drop parts here or click + Add to put items in " + escapeHtml(targetZone) + "." : "No active items in this section.")}</div>`;
+
+    const addBtnHtml = editActive
+      ? `<button type="button" class="btn btn-primary zone-add-btn" data-add-zone="${escapeHtml(targetZone)}" title="Add a new item into ${escapeHtml(targetZone)}">+ Add</button>`
+      : "";
 
     return `
       <div class="zone-card ${cssClass}" data-target-zone="${escapeHtml(targetZone)}">
         <div class="zone-card-head">
           <span>${escapeHtml(title)}</span>
-          <span style="font-size:11px;font-family:var(--mono);">${weightBadge}${filtered.length} item${filtered.length === 1 ? "" : "s"}</span>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:11px;font-family:var(--mono);">${weightBadge}${filtered.length} item${filtered.length === 1 ? "" : "s"}</span>
+            ${addBtnHtml}
+          </div>
         </div>
         <div class="zone-items-grid">
           ${tilesHtml}
@@ -199,10 +203,10 @@
         <div class="bom-admin-bar-left">
           <label class="checkbox-label" style="font-weight:700;color:#854d0e;">
             <input type="checkbox" id="bomLayoutEditZonesToggle" ${editActive ? "checked" : ""} />
-            &#9998; Edit Zones (Drag &amp; Drop)
+            &#9998; Edit Layout (Drag, Add &amp; Delete)
           </label>
           <span style="font-size:11.5px;color:#713f12;">
-            ${editActive ? "Drag any part tile into another build zone below." : "Turn on to move components between build sections."}
+            ${editActive ? "Drag tiles between zones, click + Add in a zone, or click × to delete." : "Turn on to move, add, or delete recipe components."}
           </span>
         </div>
         <div class="bom-admin-bar-right">
@@ -265,6 +269,12 @@
     return "";
   }
 
+  function syncAfterRecipeChange() {
+    SWS.Core.renderMatrix();
+    if (SWS.Core.renderRecipesInspector) SWS.Core.renderRecipesInspector();
+    renderBomImageLayoutBody();
+  }
+
   function renderBomImageLayoutBody() {
     const selectedCell = SWS.state.selectedCell;
     if (!selectedCell || !selectedCell.result) return;
@@ -325,13 +335,41 @@
     if (e.target.id === "bomLayoutFixCondBtn" && lastMoveNotice?.row && lastMoveNotice.suggestedCondition) {
       lastMoveNotice.row.condition = lastMoveNotice.suggestedCondition;
       lastMoveNotice = null;
-      SWS.Core.renderMatrix();
-      renderBomImageLayoutBody();
+      syncAfterRecipeChange();
       return;
     }
     if (e.target.id === "bomLayoutDismissNoticeBtn") {
       lastMoveNotice = null;
       renderBomImageLayoutBody();
+      return;
+    }
+
+    const delBtn = e.target.closest("[data-del-line-key]");
+    if (delBtn && isAdminUnlocked() && editZonesEnabled) {
+      const key = delBtn.dataset.delLineKey;
+      const line = SWS.state.selectedCell?.result?.lines?.find(l => l.lineKey === key);
+      if (!line || !line.recipeRow) return;
+      SWS.Admin.openDeleteRecipeModal(line.recipeRow, () => {
+        const list = SWS.Engine.getRecipes().bomRecipes;
+        const idx = list.indexOf(line.recipeRow);
+        if (idx >= 0) {
+          list.splice(idx, 1);
+          document.getElementById("fileStatusBadge")?.classList.add("dirty");
+          lastMoveNotice = null;
+          syncAfterRecipeChange();
+        }
+      });
+      return;
+    }
+
+    const addBtn = e.target.closest("[data-add-zone]");
+    if (addBtn && isAdminUnlocked() && editZonesEnabled) {
+      SWS.Admin.openAddRecipeModal({
+        productId: SWS.state.activeProductId,
+        zone: addBtn.dataset.addZone
+      }, () => {
+        syncAfterRecipeChange();
+      });
       return;
     }
 
@@ -350,9 +388,11 @@
     }
   });
 
-  // Drag & Drop handlers (active only in Admin Edit Zones mode)
   layoutBody?.addEventListener("dragstart", e => {
-    if (!isAdminUnlocked() || !editZonesEnabled) return;
+    if (!isAdminUnlocked() || !editZonesEnabled || e.target.closest(".tile-del-btn")) {
+      if (e.target.closest(".tile-del-btn")) e.preventDefault();
+      return;
+    }
     const tile = e.target.closest(".zone-part-tile[data-line-key]");
     if (!tile || !tile.dataset.lineKey) return;
     dragLineKey = tile.dataset.lineKey;
@@ -418,8 +458,7 @@
       suggestedCondition: suggestConditionForMove(row, targetZone)
     };
 
-    SWS.Core.renderMatrix();
-    renderBomImageLayoutBody();
+    syncAfterRecipeChange();
   });
 
   const imagesOnlyToggle = document.getElementById("bomLayoutImagesOnlyToggle");
