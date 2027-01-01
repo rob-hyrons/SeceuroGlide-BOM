@@ -5,6 +5,11 @@
   const StockHub = SWS.StockHub;
   const escapeHtml = SWS.escapeHtml;
 
+  // Editable shop standards for collar & guide hole layouts
+  const AXLE_COLLAR_END_OFFSET_MM = 100;
+  const GUIDE_BOTTOM_HOLE_MM = 250;
+  const GUIDE_TOP_INSET_MM = 250;
+
   const STATIONS = [
     { key: "axle", title: "1. AXLE, BOX, MOTOR & SAFETY BRAKE", bannerClass: "st-axle", regex: /axle|box|motor|brake/ },
     { key: "curtain", title: "2. CURTAIN & BOTTOM SLAT", bannerClass: "st-curtain", regex: /curtain|slat|bottom/ },
@@ -12,7 +17,6 @@
     { key: "accessories", title: "4. ACCESSORIES, ELECTRICAL & FIXINGS", bannerClass: "st-accessories", regex: null }
   ];
 
-  // Job state
   SWS.state.buildOrder = SWS.state.buildOrder || {
     ordNumber: "",
     custRef: "",
@@ -92,33 +96,244 @@
     return hit && hit.lenMm ? `${Math.round(hit.lenMm)} mm` : "-";
   }
 
+  function getAxleCollarLayout(door) {
+    const r = door.res;
+    const axleLen = Math.max(200, Math.round(r.axleLen || 1000));
+
+    // Prefer locking strap / attachment lines (1 per position), else fall back to axle collar count
+    const strapLine = door.activeLines.find(l => /^(?:AX070L0|AX075C2|AX060L0)$/i.test(String(l.code || "").trim()))
+      || door.activeLines.find(l => /autolock|secublock|strap/i.test(String(l.desc || "")) && !/ring/i.test(String(l.desc || "")));
+    const collarOnlyLine = door.activeLines.find(l => /^(?:AX600C0|AX701C0)$/i.test(String(l.code || "").trim()))
+      || door.activeLines.find(l => /collar/i.test(String(l.desc || "")) && !/ring/i.test(String(l.desc || "")));
+
+    const count = strapLine
+      ? Math.max(2, Math.round(strapLine.qty))
+      : (collarOnlyLine ? Math.max(2, Math.round(collarOnlyLine.qty)) : Math.max(2, Math.ceil(r.curtainW / 700)));
+
+    const endInset = Math.min(AXLE_COLLAR_END_OFFSET_MM, Math.round(axleLen * 0.12));
+    const span = Math.max(0, axleLen - 2 * endInset);
+    const step = count > 1 ? span / (count - 1) : 0;
+    const positions = [];
+    for (let i = 0; i < count; i++) {
+      positions.push(count === 1 ? Math.round(axleLen / 2) : Math.round(endInset + i * step));
+    }
+
+    return {
+      axleLen,
+      count,
+      stepMm: Math.round(step),
+      positions,
+      code: (strapLine && strapLine.code) || (collarOnlyLine && collarOnlyLine.code) || "Collar"
+    };
+  }
+
+  function getGuideHoleLayout(door) {
+    const r = door.res;
+    const gh = Math.max(300, Math.round(r.gh || 1500));
+
+    // Uses GU01001 cover cap formula (total across both guides / 2 = holes per guide)
+    const capLine = door.activeLines.find(l => String(l.code || "").trim().toUpperCase() === "GU01001");
+    const holesPerGuide = capLine && capLine.qty > 0
+      ? Math.max(2, Math.round(capLine.qty / 2))
+      : Math.max(2, Math.ceil(gh / 400));
+
+    const startBottom = Math.min(GUIDE_BOTTOM_HOLE_MM, Math.round(gh * 0.2));
+    const topPos = Math.max(startBottom + 50, gh - Math.min(GUIDE_TOP_INSET_MM, Math.round(gh * 0.2)));
+    const span = Math.max(0, topPos - startBottom);
+    const step = holesPerGuide > 1 ? span / (holesPerGuide - 1) : 0;
+
+    const positions = [];
+    for (let i = 0; i < holesPerGuide; i++) {
+      positions.push(holesPerGuide === 1 ? Math.round(gh / 2) : Math.round(startBottom + i * step));
+    }
+
+    return {
+      gh,
+      holesPerGuide,
+      stepMm: Math.round(step),
+      positions
+    };
+  }
+
+  function buildAxleCadSvg(doors) {
+    const single = doors.length === 1 ? doors[0] : null;
+    const d0 = doors[0];
+    const layout = getAxleCollarLayout(d0);
+    const r = d0.res;
+
+    const axleLeftX = 58;
+    const axleRightX = 582;
+    const axleDrawW = axleRightX - axleLeftX;
+    const boxY = 128;
+    const boxH = 58;
+    const axleY = 148;
+    const axleH = 18;
+    const N = layout.count;
+
+    const uid = `ax${Math.random().toString(36).slice(2, 7)}`;
+    const dimTopY = 20;
+    const stepY = N <= 5 ? 17 : Math.max(11, Math.floor(88 / N));
+    const baseDimY = 114;
+
+    let collarsHtml = "";
+    let dimsHtml = "";
+
+    layout.positions.forEach((posMm, i) => {
+      const frac = layout.axleLen > 0 ? (posMm / layout.axleLen) : (i / Math.max(1, N - 1));
+      const cx = axleLeftX + frac * axleDrawW;
+      const dy = baseDimY - i * stepY;
+      const lbl = single ? `${posMm}` : `C${i + 1}`;
+      const lblX = (axleLeftX + cx) / 2;
+
+      collarsHtml += `
+        <rect x="${(cx - 7).toFixed(1)}" y="${axleY - 5}" width="14" height="${axleH + 10}" fill="#94a3b8" stroke="#0f172a" stroke-width="1.1"/>
+      `;
+
+      dimsHtml += `
+        <line x1="${cx.toFixed(1)}" y1="${dy - 4}" x2="${cx.toFixed(1)}" y2="${axleY - 6}" stroke="#334155" stroke-width="0.8"/>
+        <line x1="${axleLeftX + 2}" y1="${dy}" x2="${(cx - 2).toFixed(1)}" y2="${dy}" stroke="#0f172a" stroke-width="1.05"
+          marker-start="url(#${uid}S)" marker-end="url(#${uid}E)"/>
+        <rect x="${(lblX - 18).toFixed(1)}" y="${dy - 7}" width="36" height="11" fill="#ffffff"/>
+        <text x="${lblX.toFixed(1)}" y="${dy + 2}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0f172a">${escapeHtml(lbl)}</text>
+      `;
+    });
+
+    const owLabel = single ? `OW: ${r.ow} mm  •  Axle Cut: ${layout.axleLen} mm  •  ${N} Collars @ ${layout.stepMm} mm centres` : `Multiple Doors — Datum from Left End of Axle (See Door Cut Schedule)`;
+
+    return `
+      <svg viewBox="0 0 640 218" style="max-width:660px;font-family:Inter,Arial,sans-serif;" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="${uid}S" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 9 1 L 1 5 L 9 9 z" fill="#0f172a"/>
+          </marker>
+          <marker id="${uid}E" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 1 1 L 9 5 L 1 9 z" fill="#0f172a"/>
+          </marker>
+        </defs>
+
+        <!-- Overall Axle Dimension -->
+        <line x1="${axleLeftX}" y1="${dimTopY - 6}" x2="${axleLeftX}" y2="${axleY}" stroke="#1d4ed8" stroke-width="0.9"/>
+        <line x1="${axleRightX}" y1="${dimTopY - 6}" x2="${axleRightX}" y2="${axleY}" stroke="#1d4ed8" stroke-width="0.9"/>
+        <line x1="${axleLeftX + 2}" y1="${dimTopY}" x2="${axleRightX - 2}" y2="${dimTopY}" stroke="#1d4ed8" stroke-width="1.2"
+          marker-start="url(#${uid}S)" marker-end="url(#${uid}E)"/>
+        <rect x="255" y="${dimTopY - 8}" width="130" height="13" fill="#ffffff"/>
+        <text x="320" y="${dimTopY + 2}" text-anchor="middle" font-size="10" font-weight="800" fill="#1e40af">
+          ${single ? `Axle Cut: ${layout.axleLen} mm` : "Axle Cut (See Table)"}
+        </text>
+
+        <!-- Staggered Collar Datum Dimensions -->
+        ${dimsHtml}
+
+        <!-- Box, Endplates, Axle & Motor -->
+        <rect x="${axleLeftX - 10}" y="${boxY}" width="${axleDrawW + 20}" height="${boxH}" fill="#fefce8" stroke="#334155" stroke-width="1.1"/>
+        <rect x="${axleLeftX - 10}" y="${boxY}" width="8" height="${boxH}" fill="#e2e8f0" stroke="#334155" stroke-width="0.9"/>
+        <rect x="${axleRightX + 2}" y="${boxY}" width="8" height="${boxH}" fill="#e2e8f0" stroke="#334155" stroke-width="0.9"/>
+        <rect x="${axleLeftX}" y="${axleY}" width="${axleDrawW}" height="${axleH}" fill="#ffffff" stroke="#0f172a" stroke-width="1.2"/>
+        <rect x="${axleLeftX + 2}" y="${axleY + 2}" width="132" height="${axleH - 4}" fill="#f1f5f9" stroke="#475569" stroke-width="0.9" stroke-dasharray="3,2"/>
+        <text x="${axleLeftX + 68}" y="${axleY + 12}" text-anchor="middle" font-size="8.5" font-weight="600" fill="#475569">MOTOR</text>
+
+        <!-- Shaded Collars -->
+        ${collarsHtml}
+
+        <text x="320" y="206" text-anchor="middle" font-size="10" font-weight="700" fill="#334155">${escapeHtml(owLabel)}</text>
+      </svg>
+    `;
+  }
+
+  function buildGuideCadSvg(doors) {
+    const single = doors.length === 1 ? doors[0] : null;
+    const d0 = doors[0];
+    const layout = getGuideHoleLayout(d0);
+
+    const uid = `gd${Math.random().toString(36).slice(2, 7)}`;
+    const topY = 24;
+    const botY = 282;
+    const guideH = botY - topY; // 258
+    const leftGuideX = 202;
+    const rightGuideX = 308;
+    const guideW = 24;
+    const overallX = 20;
+    const K = layout.holesPerGuide;
+    const stepX = K <= 5 ? 24 : Math.max(14, Math.floor(138 / K));
+    const baseDimX = 176;
+
+    let slatsHtml = "";
+    for (let y = topY; y < botY - 8; y += 14) {
+      slatsHtml += `<line x1="${leftGuideX + guideW}" y1="${y}" x2="${rightGuideX}" y2="${y}" stroke="#cbd5e1" stroke-width="0.8"/>`;
+    }
+
+    let holesHtml = "";
+    let dimsHtml = "";
+
+    layout.positions.forEach((posMm, j) => {
+      const frac = layout.gh > 0 ? (posMm / layout.gh) : 0;
+      const cy = botY - frac * guideH;
+      const dx = baseDimX - j * stepX;
+      const lbl = single ? `${posMm}` : `H${j + 1}`;
+      const lblY = (botY + cy) / 2;
+
+      holesHtml += `
+        <circle cx="${leftGuideX + guideW / 2}" cy="${cy.toFixed(1)}" r="3.4" fill="#ffffff" stroke="#0f172a" stroke-width="1.2"/>
+        <circle cx="${rightGuideX + guideW / 2}" cy="${cy.toFixed(1)}" r="3.4" fill="#ffffff" stroke="#0f172a" stroke-width="1.2"/>
+      `;
+
+      dimsHtml += `
+        <line x1="${dx - 4}" y1="${cy.toFixed(1)}" x2="${leftGuideX}" y2="${cy.toFixed(1)}" stroke="#334155" stroke-width="0.8"/>
+        <line x1="${dx}" y1="${(cy + 2).toFixed(1)}" x2="${dx}" y2="${botY - 2}" stroke="#0f172a" stroke-width="1.05"
+          marker-start="url(#${uid}U)" marker-end="url(#${uid}D)"/>
+        <rect x="${dx - 7}" y="${(lblY - 14).toFixed(1)}" width="14" height="28" fill="#ffffff"/>
+        <text x="${dx + 3}" y="${lblY.toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0f172a"
+          transform="rotate(-90 ${dx + 3} ${lblY.toFixed(1)})">${escapeHtml(lbl)}</text>
+      `;
+    });
+
+    const botCaption = single
+      ? `Guide Cut: ${layout.gh} mm (×2) • ${K} holes/guide @ ${layout.stepMm} mm pitch`
+      : `Datum from Bottom of Guide (See Table)`;
+
+    return `
+      <svg viewBox="0 0 360 312" style="max-width:360px;font-family:Inter,Arial,sans-serif;" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="${uid}U" viewBox="0 0 10 10" refX="5" refY="1" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 1 9 L 5 1 L 9 9 z" fill="#0f172a"/>
+          </marker>
+          <marker id="${uid}D" viewBox="0 0 10 10" refX="5" refY="9" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M 1 1 L 5 9 L 9 1 z" fill="#0f172a"/>
+          </marker>
+        </defs>
+
+        <!-- Overall Guide Height -->
+        <line x1="${overallX - 6}" y1="${topY}" x2="${leftGuideX}" y2="${topY}" stroke="#0284c7" stroke-width="0.9"/>
+        <line x1="${overallX - 6}" y1="${botY}" x2="${leftGuideX}" y2="${botY}" stroke="#0f172a" stroke-width="1"/>
+        <line x1="${overallX}" y1="${topY + 2}" x2="${overallX}" y2="${botY - 2}" stroke="#0284c7" stroke-width="1.2"
+          marker-start="url(#${uid}U)" marker-end="url(#${uid}D)"/>
+        <rect x="${overallX - 7}" y="128" width="14" height="54" fill="#ffffff"/>
+        <text x="${overallX + 3}" y="155" text-anchor="middle" font-size="10" font-weight="800" fill="#0369a1"
+          transform="rotate(-90 ${overallX + 3} 155)">${single ? `${layout.gh} mm` : "GH"}</text>
+
+        <!-- Staggered Hole Heights from Bottom -->
+        ${dimsHtml}
+
+        <!-- Curtain Outline & Left/Right Guides -->
+        <rect x="${leftGuideX + guideW}" y="${topY}" width="${rightGuideX - leftGuideX - guideW}" height="${guideH}" fill="#f8fafc" stroke="#94a3b8" stroke-width="0.9"/>
+        ${slatsHtml}
+        <rect x="${leftGuideX}" y="${topY}" width="${guideW}" height="${guideH}" fill="#e0f2fe" stroke="#0369a1" stroke-width="1.2"/>
+        <rect x="${rightGuideX}" y="${topY}" width="${guideW}" height="${guideH}" fill="#e0f2fe" stroke="#0369a1" stroke-width="1.2"/>
+
+        <!-- Drilled Fixing Holes -->
+        ${holesHtml}
+
+        <text x="180" y="302" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0c4a6e">${escapeHtml(botCaption)}</text>
+      </svg>
+    `;
+  }
+
   function buildStationSvg(stationKey, doors) {
+    if (stationKey === "axle") return buildAxleCadSvg(doors);
+    if (stationKey === "guide") return buildGuideCadSvg(doors);
+
     const single = doors.length === 1 ? doors[0] : null;
     const r = single ? single.res : null;
-
-    if (stationKey === "axle") {
-      const axleTxt = r ? `${Math.round(r.axleLen)} mm` : "[A] See Table";
-      const boxTopLen = single ? findCutLen(single, /box.*top|bx.*t/i) : "[B] See Table";
-      const epTxt = r ? `${r.epSize || "-"} mm` : "[C] See Table";
-      return `
-        <svg viewBox="0 0 240 140" width="225" height="130" style="font-family:Inter,Arial,sans-serif;" xmlns="http://www.w3.org/2000/svg">
-          <rect x="16" y="28" width="208" height="58" fill="#fef9c3" stroke="#334155" stroke-width="1.2"/>
-          <rect x="16" y="28" width="8" height="58" fill="#cbd5e1" stroke="#334155" stroke-width="1"/>
-          <rect x="216" y="28" width="8" height="58" fill="#cbd5e1" stroke="#334155" stroke-width="1"/>
-          <rect x="26" y="47" width="188" height="18" fill="#fff" stroke="#0f172a" stroke-width="1.2"/>
-          <rect x="28" y="49" width="76" height="14" fill="#94a3b8" stroke="#334155" stroke-width="0.9" stroke-dasharray="3,2"/>
-          <line x1="26" y1="16" x2="214" y2="16" stroke="#b45309" stroke-width="1.4"/>
-          <line x1="26" y1="12" x2="26" y2="22" stroke="#b45309" stroke-width="1.4"/>
-          <line x1="214" y1="12" x2="214" y2="22" stroke="#b45309" stroke-width="1.4"/>
-          <text x="120" y="12" text-anchor="middle" font-size="9.5" font-weight="700" fill="#92400e">Axle Cut: ${escapeHtml(axleTxt)}</text>
-          <line x1="16" y1="103" x2="224" y2="103" stroke="#1e40af" stroke-width="1.4"/>
-          <line x1="16" y1="98" x2="16" y2="108" stroke="#1e40af" stroke-width="1.4"/>
-          <line x1="224" y1="98" x2="224" y2="108" stroke="#1e40af" stroke-width="1.4"/>
-          <text x="120" y="116" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1e40af">Box Cut: ${escapeHtml(boxTopLen)}</text>
-          <text x="120" y="132" text-anchor="middle" font-size="9" font-weight="600" fill="#475569">EP/Box Size: ${escapeHtml(epTxt)} • Motor + SB</text>
-        </svg>
-      `;
-    }
 
     if (stationKey === "curtain") {
       const cwTxt = r ? `${Math.round(r.curtainW)} mm` : "[A] See Table";
@@ -129,7 +344,7 @@
         slats += `<rect x="36" y="${26 + i * 11}" width="168" height="11" fill="#94a3b8" stroke="#1e293b" stroke-width="0.9"/>`;
       }
       return `
-        <svg viewBox="0 0 240 140" width="225" height="130" style="font-family:Inter,Arial,sans-serif;" xmlns="http://www.w3.org/2000/svg">
+        <svg viewBox="0 0 240 140" style="max-width:260px;font-family:Inter,Arial,sans-serif;" xmlns="http://www.w3.org/2000/svg">
           ${slats}
           <rect x="36" y="92" width="168" height="10" fill="#0f172a"/>
           <rect x="31" y="37" width="5" height="9" fill="#334155"/>
@@ -146,28 +361,9 @@
       `;
     }
 
-    if (stationKey === "guide") {
-      const ghTxt = r ? `${Math.round(r.gh)} mm (×2)` : "[A] See Table";
-      const owTxt = r ? `OW: ${r.ow} mm` : "L & R Channels";
-      return `
-        <svg viewBox="0 0 240 140" width="225" height="130" style="font-family:Inter,Arial,sans-serif;" xmlns="http://www.w3.org/2000/svg">
-          <rect x="44" y="16" width="22" height="98" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.3"/>
-          <rect x="174" y="16" width="22" height="98" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.3"/>
-          <line x1="55" y1="22" x2="55" y2="108" stroke="#38bdf8" stroke-width="2" stroke-dasharray="3,2"/>
-          <line x1="185" y1="22" x2="185" y2="108" stroke="#38bdf8" stroke-width="2" stroke-dasharray="3,2"/>
-          <line x1="120" y1="16" x2="120" y2="114" stroke="#0369a1" stroke-width="1.4"/>
-          <line x1="114" y1="16" x2="126" y2="16" stroke="#0369a1" stroke-width="1.4"/>
-          <line x1="114" y1="114" x2="126" y2="114" stroke="#0369a1" stroke-width="1.4"/>
-          <text x="120" y="62" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0c4a6e" style="background:#fff;">Guide Cut:</text>
-          <text x="120" y="75" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0c4a6e">${escapeHtml(ghTxt)}</text>
-          <text x="120" y="131" text-anchor="middle" font-size="9" font-weight="600" fill="#475569">${escapeHtml(owTxt)} • Brushes &amp; Inserts</text>
-        </svg>
-      `;
-    }
-
     const totalDoors = doors.reduce((s, d) => s + d.qty, 0);
     return `
-      <svg viewBox="0 0 240 140" width="225" height="130" style="font-family:Inter,Arial,sans-serif;" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="0 0 240 140" style="max-width:260px;font-family:Inter,Arial,sans-serif;" xmlns="http://www.w3.org/2000/svg">
         <rect x="24" y="18" width="84" height="50" rx="5" fill="#f8fafc" stroke="#334155" stroke-width="1.2"/>
         <text x="66" y="40" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0f172a">Control &amp;</text>
         <text x="66" y="53" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0f172a">Electrical</text>
@@ -186,22 +382,26 @@
         <table class="bs-table">
           <thead>
             <tr>
-              <th>Door</th><th class="ctr">Qty</th><th>Product &amp; Size (mm)</th>
-              <th class="num">EP / Box</th><th class="num">Axle Cut</th><th class="num">Box Cut</th><th>Motor / Safety Brake</th>
+              <th>Door</th><th class="ctr">Qty</th><th>Product &amp; Size</th>
+              <th class="num">EP / Box</th><th class="num">Axle Cut</th><th class="num">Box Cut</th>
+              <th class="ctr">Collars</th><th>Collar Datum from Axle End (mm)</th><th>Motor / SB</th>
             </tr>
           </thead>
           <tbody>
             ${doors.map(d => {
               const r = d.res;
               const boxCut = findCutLen(d, /box.*top|box.*bot|bx004|bx050|bx250|bx300/i);
+              const col = getAxleCollarLayout(d);
               return `
                 <tr>
                   <td><span class="bs-door-tag">${escapeHtml(d.tag)}</span></td>
                   <td class="ctr"><strong>&times;${d.qty}</strong></td>
                   <td><strong>${escapeHtml(r.product.product_id)}</strong> &bull; ${r.w}&times;${r.h}</td>
                   <td class="num">${r.epSize || "-"}mm (${escapeHtml((r.optionValues && r.optionValues.box) || "-")})</td>
-                  <td class="num"><strong>${Math.round(r.axleLen)} mm</strong></td>
+                  <td class="num"><strong>${col.axleLen} mm</strong></td>
                   <td class="num"><strong>${escapeHtml(boxCut)}</strong></td>
+                  <td class="ctr"><strong>${col.count}</strong></td>
+                  <td style="font-family:var(--mono);font-size:10px;"><strong>${col.positions.join(", ")}</strong> <span style="color:var(--text-muted);">(${col.stepMm}mm step)</span></td>
                   <td>${escapeHtml(r.motorName)}${r.hasSafetyBrake ? ` + ${escapeHtml(r.sbName)}` : ""}</td>
                 </tr>
               `;
@@ -246,13 +446,14 @@
         <table class="bs-table">
           <thead>
             <tr>
-              <th>Door</th><th class="ctr">Qty</th><th>Product &amp; Size (mm)</th>
-              <th class="num">Guide Cut (GH)</th><th>Guide Stock Code(s)</th><th>Box Opt</th>
+              <th>Door</th><th class="ctr">Qty</th><th>Product &amp; Size</th>
+              <th class="num">Guide Cut (GH)</th><th class="ctr">Holes / Guide</th><th>Drill Positions from Bottom (mm)</th><th>Guide Code(s)</th>
             </tr>
           </thead>
           <tbody>
             ${doors.map(d => {
               const r = d.res;
+              const hol = getGuideHoleLayout(d);
               const gLines = d.activeLines.filter(l => classifyLineStation(l) === "guide");
               const gCodes = Array.from(new Set(gLines.map(l => l.code))).join(", ") || "-";
               return `
@@ -260,9 +461,10 @@
                   <td><span class="bs-door-tag">${escapeHtml(d.tag)}</span></td>
                   <td class="ctr"><strong>&times;${d.qty}</strong></td>
                   <td><strong>${escapeHtml(r.product.product_id)}</strong> &bull; ${r.w}&times;${r.h}</td>
-                  <td class="num"><strong>${Math.round(r.gh)} mm</strong> (2/door)</td>
+                  <td class="num"><strong>${hol.gh} mm</strong> (2/door)</td>
+                  <td class="ctr"><strong>${hol.holesPerGuide}</strong></td>
+                  <td style="font-family:var(--mono);font-size:10px;"><strong>${hol.positions.join(", ")}</strong> <span style="color:var(--text-muted);">(${hol.stepMm}mm pitch)</span></td>
                   <td><code>${escapeHtml(gCodes)}</code></td>
-                  <td>${escapeHtml((r.optionValues && r.optionValues.box) || "full")}</td>
                 </tr>
               `;
             }).join("")}
@@ -295,8 +497,6 @@
   }
 
   function aggregateStationParts(stationKey, doors) {
-    // Group rows that share exact Stock Code + Cut Length + Description so multi-door sheets stay compact,
-    // while different cut lengths stay separate per Door tag.
     const map = new Map();
     const list = [];
 
@@ -334,6 +534,7 @@
     const totalDoorCount = doors.reduce((s, d) => s + d.qty, 0);
     const ordDisplay = ordNo ? escapeHtml(ordNo) : "________________";
     const refDisplay = custRef ? ` &bull; Ref: <strong>${escapeHtml(custRef)}</strong>` : "";
+    const topGridClass = station.key === "axle" ? "bs-top-grid bs-top-stacked" : "bs-top-grid";
 
     const rowsHtml = parts.length
       ? parts.map(p => {
@@ -370,7 +571,7 @@
           </div>
         </div>
 
-        <div class="bs-top-grid">
+        <div class="${topGridClass}">
           <div class="bs-diagram-box">${buildStationSvg(station.key, doors)}</div>
           <div>
             <div class="bs-sec-lbl">Door Cut Schedule</div>
