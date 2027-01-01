@@ -5,6 +5,14 @@
   const StockHub = SWS.StockHub;
   const escapeHtml = SWS.escapeHtml;
 
+  let editZonesEnabled = false;
+  let dragLineKey = "";
+  let lastMoveNotice = null; // { code, targetZone, row, suggestedCondition }
+
+  function isAdminUnlocked() {
+    return !!(SWS.Admin && SWS.Admin.isAdmin());
+  }
+
   function buildElevationLayoutSvg(res) {
     const prod = res.product || {};
     const pitch = prod.slat_pitch_mm || 55;
@@ -53,7 +61,6 @@
           </marker>
         </defs>
 
-        <!-- TOP: Box / Endplate, Axle, Motor & Optional Safety Brake -->
         <rect x="${doorX}" y="${boxY}" width="${doorW}" height="${boxH}" fill="${boxFill}" stroke="#334155" stroke-width="1" ${boxDash}/>
         <rect x="${doorX}" y="${boxY}" width="4" height="${boxH}" fill="#e2e8f0" stroke="#334155" stroke-width="0.9"/>
         <rect x="${doorX + doorW - 4}" y="${boxY}" width="4" height="${boxH}" fill="#e2e8f0" stroke="#334155" stroke-width="0.9"/>
@@ -61,15 +68,12 @@
         <rect x="${doorX + 9}" y="${boxY + 30}" width="112" height="20" fill="#cbd5e1" stroke="#334155" stroke-width="1" stroke-dasharray="3,2"/>
         ${sbRect}
 
-        <!-- MIDDLE: Slatted Curtain & Bottom Rail -->
         ${slatsHtml}
         <rect x="${curtainX + 2}" y="${bottomY - bottomBarH}" width="${curtainW - 4}" height="${bottomBarH}" fill="#09090b"/>
 
-        <!-- LEFT & RIGHT: Guides -->
         <rect x="${doorX}" y="${guideTopY}" width="${guideW}" height="${guideH}" fill="#e0f2fe" stroke="#334155" stroke-width="1"/>
         <rect x="${doorX + doorW - guideW}" y="${guideTopY}" width="${guideW}" height="${guideH}" fill="#e0f2fe" stroke="#334155" stroke-width="1"/>
 
-        <!-- CALLOUTS -->
         <circle cx="${doorX + doorW - 18}" cy="${boxY + 40}" r="4.5" fill="#eab308" stroke="#ffffff" stroke-width="1.5"/>
         <line x1="${doorX + doorW - 14}" y1="${boxY + 40}" x2="306" y2="${boxY + 40}" stroke="#ca8a04" stroke-width="2" marker-end="url(#calloutYellow)"/>
 
@@ -107,6 +111,7 @@
     (drawerState.customLines || []).forEach(cl => {
       if (!cl.enabled) return;
       zones.accessories.push({
+        isCustom: true,
         code: cl.code || "CUSTOM",
         desc: cl.desc || "Custom Item",
         qty: cl.qty,
@@ -120,7 +125,7 @@
     return zones;
   }
 
-  function renderZoneCardHtml(title, cssClass, items, imagesOnly) {
+  function renderZoneCardHtml(title, cssClass, targetZone, items, imagesOnly, editActive) {
     const filtered = imagesOnly
       ? items.filter(it => StockHub.hasPartImage(it.code))
       : items;
@@ -136,21 +141,27 @@
           const wtVal = Number(it.weightKg) || 0;
           const wtText = wtVal > 0 ? ` • ${wtVal.toFixed(2)}kg` : "";
           const mediaHtml = imgSrc
-            ? `<img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(code)}" />`
+            ? `<img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(code)}" draggable="false" />`
             : `<span class="zone-part-noimg">No Image</span>`;
 
+          const canDrag = editActive && !!it.recipeRow;
           return `
-            <button type="button" class="zone-part-tile" data-part-code="${escapeHtml(code)}" title="${escapeHtml(code)} — ${escapeHtml(it.desc)}">
+            <div role="button" tabindex="0"
+              class="zone-part-tile ${canDrag ? "is-draggable" : ""}"
+              ${canDrag ? 'draggable="true"' : ""}
+              data-part-code="${escapeHtml(code)}"
+              data-line-key="${escapeHtml(it.lineKey || "")}"
+              title="${canDrag ? "Drag to move to another zone, or click to view details" : `${escapeHtml(code)} — ${escapeHtml(it.desc)}`}">
               <div class="zone-part-img-box">${mediaHtml}</div>
               <div class="zone-part-code">${escapeHtml(code)}</div>
               <div class="zone-part-meta">Qty ${it.qty}${lenText}${wtText}<br>${escapeHtml(it.desc)}</div>
-            </button>
+            </div>
           `;
         }).join("")
-      : `<div style="padding:12px;font-size:11.5px;color:var(--text-muted);">${imagesOnly ? "No items with uploaded images in this section yet." : "No active items in this section."}</div>`;
+      : `<div style="padding:12px;font-size:11.5px;color:var(--text-muted);">${imagesOnly ? "No items with uploaded images in this section yet." : (editActive ? "Drop parts here to move them to " + escapeHtml(targetZone) + "." : "No active items in this section.")}</div>`;
 
     return `
-      <div class="zone-card ${cssClass}">
+      <div class="zone-card ${cssClass}" data-target-zone="${escapeHtml(targetZone)}">
         <div class="zone-card-head">
           <span>${escapeHtml(title)}</span>
           <span style="font-size:11px;font-family:var(--mono);">${weightBadge}${filtered.length} item${filtered.length === 1 ? "" : "s"}</span>
@@ -162,23 +173,96 @@
     `;
   }
 
-  function buildBomLayoutContentHtml(res, imagesOnly) {
+  function renderAdminBarHtml(editActive) {
+    if (!isAdminUnlocked()) return "";
+    let noticeHtml = "";
+    if (lastMoveNotice) {
+      const fixBtn = lastMoveNotice.suggestedCondition
+        ? `<button type="button" class="btn btn-primary" id="bomLayoutFixCondBtn" style="padding:3px 9px;font-size:11px;">Update condition &rarr; ${escapeHtml(lastMoveNotice.suggestedCondition)}</button>`
+        : "";
+      noticeHtml = `
+        <div class="bom-move-notice">
+          <span>
+            Moved <strong><code>${escapeHtml(lastMoveNotice.code)}</code></strong> &rarr; <strong>${escapeHtml(lastMoveNotice.targetZone)}</strong>
+            (current condition: <code>${escapeHtml(lastMoveNotice.row.condition || "always")}</code>).
+          </span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            ${fixBtn}
+            <button type="button" class="btn" id="bomLayoutDismissNoticeBtn" style="padding:2px 7px;font-size:11px;">&times;</button>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="bom-admin-bar">
+        <div class="bom-admin-bar-left">
+          <label class="checkbox-label" style="font-weight:700;color:#854d0e;">
+            <input type="checkbox" id="bomLayoutEditZonesToggle" ${editActive ? "checked" : ""} />
+            &#9998; Edit Zones (Drag &amp; Drop)
+          </label>
+          <span style="font-size:11.5px;color:#713f12;">
+            ${editActive ? "Drag any part tile into another build zone below." : "Turn on to move components between build sections."}
+          </span>
+        </div>
+        <div class="bom-admin-bar-right">
+          <button type="button" class="btn btn-primary" id="bomLayoutExportCsvBtn">&#8681; Export Product BOM_Recipes (CSV)</button>
+          <button type="button" class="btn btn-green" id="bomLayoutExportXlsxBtn">&#8681; Export Updated (.xlsx)</button>
+        </div>
+      </div>
+      ${noticeHtml}
+    `;
+  }
+
+  function buildBomLayoutContentHtml(res, imagesOnly, includeAdminBar) {
     const zones = classifyBomItems(res);
+    const editActive = includeAdminBar && isAdminUnlocked() && editZonesEnabled;
+    const adminBar = includeAdminBar ? renderAdminBarHtml(editActive) : "";
+
     return `
       <div class="bom-layout-wrap">
+        ${adminBar}
         <div class="bom-layout-top">
           <div class="bom-layout-diagram-col">
             ${buildElevationLayoutSvg(res)}
           </div>
           <div class="bom-layout-zones-col">
-            ${renderZoneCardHtml("Axle, Box, Motor & Safety Brake", "zone-axle", zones.axle, imagesOnly)}
-            ${renderZoneCardHtml("Curtain & Bottom Slat", "zone-curtain", zones.curtain, imagesOnly)}
-            ${renderZoneCardHtml("Guides", "zone-guide", zones.guide, imagesOnly)}
+            ${renderZoneCardHtml("Axle, Box, Motor & Safety Brake", "zone-axle", "Axle & Box", zones.axle, imagesOnly, editActive)}
+            ${renderZoneCardHtml("Curtain & Bottom Slat", "zone-curtain", "Curtain", zones.curtain, imagesOnly, editActive)}
+            ${renderZoneCardHtml("Guides", "zone-guide", "Guides", zones.guide, imagesOnly, editActive)}
           </div>
         </div>
-        ${renderZoneCardHtml("Accessories & Fixings", "zone-accessories", zones.accessories, imagesOnly)}
+        ${renderZoneCardHtml("Accessories & Fixings", "zone-accessories", "Accessories", zones.accessories, imagesOnly, editActive)}
       </div>
     `;
+  }
+
+  function exportProductRecipesCsv() {
+    const prodId = SWS.state.activeProductId;
+    const recipes = SWS.Engine.getRecipes();
+    const rows = (recipes.bomRecipes || []).filter(r => r.product_id === prodId);
+    const header = [
+      "product_id", "zone", "group_label", "stock_code", "desc_override",
+      "condition", "qty_formula", "len_formula_mm", "unit_mode", "waste_rule",
+      "stock_bar_mm", "cost_fallback", "rule_tag", "notes"
+    ];
+    const data = rows.map(r => [
+      r.product_id, r.zone, r.group_label, r.stock_code, r.desc_override,
+      r.condition, r.qty_formula, r.len_formula_mm, r.unit_mode, r.waste_rule,
+      r.stock_bar_mm, r.cost_fallback, r.rule_tag, r.notes
+    ]);
+    SWS.downloadCSV(`BOM_Recipes-${prodId}.csv`, [header, ...data]);
+  }
+
+  function suggestConditionForMove(row, targetZone) {
+    const c = String(row.condition || "");
+    if (targetZone === "Axle & Box" && /build\s*!=\s*"axle_only"/.test(c)) {
+      return c.replace(/build\s*!=\s*"axle_only"/, 'build != "curtain_only"');
+    }
+    if (targetZone === "Curtain" && /build\s*!=\s*"curtain_only"/.test(c)) {
+      return c.replace(/build\s*!=\s*"curtain_only"/, 'build != "axle_only"');
+    }
+    return "";
   }
 
   function renderBomImageLayoutBody() {
@@ -192,7 +276,7 @@
 
     document.getElementById("bomLayoutModalTitle").textContent =
       `${res.product.product_name} — BOM Image Layout (${res.w} × ${res.h} mm • Clear: ${res.clearW} × ${res.clearH} mm${wtTxt})`;
-    document.getElementById("bomLayoutModalBody").innerHTML = buildBomLayoutContentHtml(res, imagesOnly);
+    document.getElementById("bomLayoutModalBody").innerHTML = buildBomLayoutContentHtml(res, imagesOnly, true);
   }
 
   function openBomImageLayoutModal() {
@@ -201,26 +285,141 @@
       alert("Select a cell or calculate a custom size BOM first.");
       return;
     }
+    lastMoveNotice = null;
     renderBomImageLayoutBody();
     document.getElementById("bomLayoutModal").classList.add("active");
   }
 
+  function refreshIfOpen() {
+    const modal = document.getElementById("bomLayoutModal");
+    if (modal && modal.classList.contains("active")) {
+      if (!isAdminUnlocked()) editZonesEnabled = false;
+      renderBomImageLayoutBody();
+    }
+  }
+
   const layoutModal = document.getElementById("bomLayoutModal");
+  const layoutBody = document.getElementById("bomLayoutModalBody");
+
   const closeLayoutModal = () => {
     if (layoutModal) layoutModal.classList.remove("active");
-    const body = document.getElementById("bomLayoutModalBody");
-    if (body) body.innerHTML = "";
+    if (layoutBody) layoutBody.innerHTML = "";
+    lastMoveNotice = null;
   };
 
   document.getElementById("closeBomLayoutModalBtn")?.addEventListener("click", closeLayoutModal);
+
   layoutModal?.addEventListener("click", e => {
-    if (e.target.id === "bomLayoutModal") closeLayoutModal();
-    const tile = e.target.closest("button[data-part-code]");
+    if (e.target.id === "bomLayoutModal") {
+      closeLayoutModal();
+      return;
+    }
+    if (e.target.id === "bomLayoutExportCsvBtn") {
+      exportProductRecipesCsv();
+      return;
+    }
+    if (e.target.id === "bomLayoutExportXlsxBtn") {
+      SWS.Recipes.exportRecipesXlsx();
+      return;
+    }
+    if (e.target.id === "bomLayoutFixCondBtn" && lastMoveNotice?.row && lastMoveNotice.suggestedCondition) {
+      lastMoveNotice.row.condition = lastMoveNotice.suggestedCondition;
+      lastMoveNotice = null;
+      SWS.Core.renderMatrix();
+      renderBomImageLayoutBody();
+      return;
+    }
+    if (e.target.id === "bomLayoutDismissNoticeBtn") {
+      lastMoveNotice = null;
+      renderBomImageLayoutBody();
+      return;
+    }
+
+    const tile = e.target.closest("[data-part-code]");
     if (tile) {
       const code = tile.dataset.partCode;
       const line = SWS.state.selectedCell?.result?.lines?.find(l => l.code === code) || null;
       StockHub.openPartModal(code, line);
     }
+  });
+
+  layoutBody?.addEventListener("change", e => {
+    if (e.target.id === "bomLayoutEditZonesToggle") {
+      editZonesEnabled = !!e.target.checked;
+      renderBomImageLayoutBody();
+    }
+  });
+
+  // Drag & Drop handlers (active only in Admin Edit Zones mode)
+  layoutBody?.addEventListener("dragstart", e => {
+    if (!isAdminUnlocked() || !editZonesEnabled) return;
+    const tile = e.target.closest(".zone-part-tile[data-line-key]");
+    if (!tile || !tile.dataset.lineKey) return;
+    dragLineKey = tile.dataset.lineKey;
+    tile.classList.add("is-dragging");
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", dragLineKey);
+    }
+  });
+
+  layoutBody?.addEventListener("dragend", () => {
+    dragLineKey = "";
+    layoutBody.querySelectorAll(".is-dragging").forEach(el => el.classList.remove("is-dragging"));
+    layoutBody.querySelectorAll(".drop-hover").forEach(el => el.classList.remove("drop-hover"));
+  });
+
+  layoutBody?.addEventListener("dragover", e => {
+    if (!isAdminUnlocked() || !editZonesEnabled || !dragLineKey) return;
+    const card = e.target.closest(".zone-card[data-target-zone]");
+    if (!card) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    layoutBody.querySelectorAll(".zone-card.drop-hover").forEach(el => {
+      if (el !== card) el.classList.remove("drop-hover");
+    });
+    card.classList.add("drop-hover");
+  });
+
+  layoutBody?.addEventListener("dragleave", e => {
+    const card = e.target.closest(".zone-card[data-target-zone]");
+    if (card && !card.contains(e.relatedTarget)) {
+      card.classList.remove("drop-hover");
+    }
+  });
+
+  layoutBody?.addEventListener("drop", e => {
+    if (!isAdminUnlocked() || !editZonesEnabled) return;
+    const card = e.target.closest(".zone-card[data-target-zone]");
+    if (!card) return;
+    e.preventDefault();
+    card.classList.remove("drop-hover");
+
+    const key = dragLineKey || (e.dataTransfer ? e.dataTransfer.getData("text/plain") : "");
+    const targetZone = card.dataset.targetZone;
+    const line = SWS.state.selectedCell?.result?.lines?.find(l => l.lineKey === key);
+    if (!line || !line.recipeRow || !targetZone) return;
+
+    const row = line.recipeRow;
+    if (row.zone === targetZone) return;
+
+    if (row.product_id === "*") {
+      if (!confirm(`"${row.stock_code}" is a shared (*) rule. Moving it to "${targetZone}" will affect all products. Continue?`)) {
+        return;
+      }
+    }
+
+    row.zone = targetZone;
+    document.getElementById("fileStatusBadge")?.classList.add("dirty");
+    lastMoveNotice = {
+      code: line.code,
+      targetZone,
+      row,
+      suggestedCondition: suggestConditionForMove(row, targetZone)
+    };
+
+    SWS.Core.renderMatrix();
+    renderBomImageLayoutBody();
   });
 
   const imagesOnlyToggle = document.getElementById("bomLayoutImagesOnlyToggle");
@@ -251,7 +450,7 @@
           <div>Printed: ${escapeHtml(new Date().toLocaleDateString("en-GB"))}</div>
         </div>
       </div>
-      ${buildBomLayoutContentHtml(res, imagesOnly)}
+      ${buildBomLayoutContentHtml(res, imagesOnly, false)}
     `;
 
     const prevTitle = document.title;
@@ -264,6 +463,7 @@
   });
 
   SWS.ImageLayout = {
-    openBomImageLayoutModal
+    openBomImageLayoutModal,
+    refreshIfOpen
   };
 })(window);

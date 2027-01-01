@@ -87,7 +87,27 @@
     };
   }
 
-function resolveBestSlatForCurtain(prod, slatQty, curtainW) {
+  function computeOffcutWasteMm(qty, lenMm, barMm, wasteRule) {
+    if (qty <= 0 || lenMm <= 0 || barMm <= 0 || wasteRule === "none") return 0;
+
+    if (wasteRule === "half_bar") {
+      const halfMm = barMm / 2;
+      if (lenMm <= halfMm) {
+        const perHalf = Math.max(1, Math.floor(halfMm / lenMm));
+        const halvesNeeded = Math.ceil(qty / perHalf);
+        return Math.max(0, halvesNeeded * halfMm - qty * lenMm);
+      }
+    }
+
+    if (lenMm <= barMm) {
+      const perBar = Math.max(1, Math.floor(barMm / lenMm));
+      const barsNeeded = Math.ceil(qty / perBar);
+      return Math.max(0, barsNeeded * barMm - qty * lenMm);
+    }
+    return 0;
+  }
+
+  function resolveBestSlatForCurtain(prod, slatQty, curtainW) {
     const baseSel = resolveSlatSelection(prod);
     const selOpt = SWS.state.selectedSlatOption || "default";
     if (selOpt.startsWith("group:")) {
@@ -101,16 +121,21 @@ function resolveBestSlatForCurtain(prod, slatQty, curtainW) {
 
     const baseEntry = StockHub.getStockEntry(baseSel.code);
     const baseItem = slats.find(s => s.code === baseSel.code);
-    const targetColour = (baseItem && baseItem.canonicalColour) ||
-      (StockHub.extractCanonicalColour && baseEntry ? StockHub.extractCanonicalColour(baseEntry.desc, baseEntry.code) : "");
 
-    let candidates = targetColour
-      ? slats.filter(s => s.canonicalColour === targetColour)
-      : (baseItem ? [baseItem] : []);
+    let candidates = [];
+    if (baseItem && baseItem.colourName) {
+      candidates = slats.filter(s => s.colourName === baseItem.colourName);
+    } else {
+      const targetColour = (baseItem && baseItem.canonicalColour) ||
+        (StockHub.extractCanonicalColour && baseEntry ? StockHub.extractCanonicalColour(baseEntry.desc, baseEntry.code) : "");
+      candidates = targetColour
+        ? slats.filter(s => s.canonicalColour === targetColour)
+        : (baseItem ? [baseItem] : []);
+    }
 
     if (!candidates.length && baseEntry) {
       const lenM = baseEntry.lengthM > 1 ? baseEntry.lengthM : (StockHub.extractStockLengthM ? StockHub.extractStockLengthM(baseEntry.desc) : 0);
-      const isRf = /roll\s*former|rollformer|coil/i.test(baseEntry.desc);
+      const isRf = baseEntry.code === "SL770WH" || /roll\s*former|rollformer|coil/i.test(baseEntry.desc);
       candidates = [{
         code: baseSel.code,
         desc: baseEntry.desc,
@@ -165,26 +190,6 @@ function resolveBestSlatForCurtain(prod, slatQty, curtainW) {
       barMm: chosen.barMm || 0,
       tooShort: false
     };
-  }
-  
-  function computeOffcutWasteMm(qty, lenMm, barMm, wasteRule) {
-    if (qty <= 0 || lenMm <= 0 || barMm <= 0 || wasteRule === "none") return 0;
-
-    if (wasteRule === "half_bar") {
-      const halfMm = barMm / 2;
-      if (lenMm <= halfMm) {
-        const perHalf = Math.max(1, Math.floor(halfMm / lenMm));
-        const halvesNeeded = Math.ceil(qty / perHalf);
-        return Math.max(0, halvesNeeded * halfMm - qty * lenMm);
-      }
-    }
-
-    if (lenMm <= barMm) {
-      const perBar = Math.max(1, Math.floor(barMm / lenMm));
-      const barsNeeded = Math.ceil(qty / perBar);
-      return Math.max(0, barsNeeded * barMm - qty * lenMm);
-    }
-    return 0;
   }
 
   function getBarMmForEntry(stockEntry, row, slatSel) {
@@ -284,7 +289,7 @@ function resolveBestSlatForCurtain(prod, slatQty, curtainW) {
     ctx.axleLen = Math.max(0, Math.round(Expr.evalNum(prod.axle_len_formula, ctx, inputW)));
     ctx.axleLength = ctx.axleLen;
 
-    // 3. Estimate curtain weight & torque
+    // 3. Estimate curtain weight & torque (auto-picking best slat bar length for curtainW)
     const slatSel = resolveBestSlatForCurtain(prod, ctx.slatQty, ctx.curtainW);
     if (slatSel.tooShort) {
       return { valid: false, reason: `exceeds_slat_width (max ${slatSel.barMm}mm)`, w: inputW, h: inputH };
@@ -420,7 +425,8 @@ function resolveBestSlatForCurtain(prod, slatQty, curtainW) {
         unitNote += ` • Best fit ${(picked.barMm / 1000).toFixed(1)}m`;
       }
 
-      const matCost = (effMode === "per_m" && lenMm > 0)
+      const isPerMetreMode = effMode === "per_m" || effMode === "direct_m";
+      const matCost = (isPerMetreMode && lenMm > 0)
         ? qty * (lenMm / 1000) * unitCost
         : qty * unitCost;
 
@@ -428,12 +434,12 @@ function resolveBestSlatForCurtain(prod, slatQty, curtainW) {
       let wasteCost = 0;
       let wasteRuleText = "No waste";
 
- const skipSlatWaste = row.stock_code === "@SLAT_CODE" && slatSel.isRollformer;
+      const skipSlatWaste = row.stock_code === "@SLAT_CODE" && slatSel.isRollformer;
       if (!skipSlatWaste && lenMm > 0 && row.waste_rule && row.waste_rule !== "none") {
         let barMm = (row.stock_code === "@SLAT_CODE" && slatSel.barMm > 0)
           ? slatSel.barMm
           : (picked.barMm > 0 ? picked.barMm : (row.stock_bar_mm || 0));
-if (barMm <= 0) {
+        if (barMm <= 0) {
           barMm = getBarMmForEntry(stockEntry, row, slatSel);
         }
         wasteMm = computeOffcutWasteMm(qty, lenMm, barMm, row.waste_rule);
@@ -459,6 +465,7 @@ if (barMm <= 0) {
 
       lines.push({
         lineKey: `${idx}:${code}`,
+        recipeRow: row,
         zone: row.zone || "Accessories",
         group: row.group_label || row.zone || "Component",
         code,
@@ -466,7 +473,7 @@ if (barMm <= 0) {
         qty,
         lenMm,
         unitCost,
-        unitLabel: effMode === "per_m" ? "£ / m" : "£ each",
+        unitLabel: isPerMetreMode ? "£ / m" : "£ each",
         unitNote,
         matCost,
         waste: wasteCost,
@@ -492,6 +499,7 @@ if (barMm <= 0) {
 
       lines.push({
         lineKey: `${idx}:${code}`,
+        recipeRow: row,
         zone: row.zone || "Accessories",
         group: row.group_label || row.zone || "Component",
         code,
