@@ -372,43 +372,6 @@ table.bom-table tr.custom-bom-row { background: #f5f3ff; }
 .btn-zoom { min-width: 28px; justify-content: center; font-weight: 700; font-size: 14px; padding: 4px 8px; }
 .btn-zoom-pct { min-width: 50px; justify-content: center; font-family: var(--mono); font-size: 11.5px; }
 
-.print-sheet { display: none; }
-
-@media print {
-  @page { size: A4 portrait; margin: 10mm; }
-  * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-  html, body { height: auto !important; overflow: visible !important; background: #fff !important; font-size: 11px !important; }
-  .app, .modal-backdrop, #tooltip, .drop-overlay { display: none !important; }
-  .print-sheet { display: block !important; }
-  .print-header {
-    display: flex; justify-content: space-between; align-items: flex-end;
-    border-bottom: 2px solid #0f172a; padding-bottom: 6px; margin-bottom: 10px;
-  }
-  .print-header h1 { margin: 0; font-size: 16px; color: #0f172a; }
-  .print-header .print-sub { font-size: 11px; color: #475569; margin-top: 2px; }
-  .print-header .print-meta-right { text-align: right; font-size: 10.5px; color: #475569; }
-  .print-spec-grid, .print-summary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; }
-  .print-spec-box, .print-sum-card { border: 1px solid #cbd5e1; border-radius: 5px; padding: 5px 7px; background: #f8fafc; }
-  .print-sum-card.blue { background: #eff6ff; border-color: #bfdbfe; }
-  .print-sum-card.green { background: #ecfdf5; border-color: #a7f3d0; }
-  .print-sum-card.amber { background: #fffbeb; border-color: #fde68a; }
-  .print-sum-card.purple { background: #f5f3ff; border-color: #ddd6fe; }
-  .print-spec-box .k, .print-sum-card .k { font-size: 9px; text-transform: uppercase; color: #475569; font-weight: 700; }
-  .print-spec-box .v { font-size: 11px; font-weight: 700; color: #0f172a; margin-top: 1px; }
-  .print-sum-card .v { font-size: 13px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
-  .print-sum-card .sub { font-size: 9.5px; color: #475569; margin-top: 1px; }
-  .print-section-title { margin: 10px 0 4px; font-size: 12px; font-weight: 700; color: #0f172a; }
-  table.print-table { width: 100%; border-collapse: collapse; font-size: 9.8px; margin-bottom: 8px; }
-  table.print-table th, table.print-table td { border: 1px solid #cbd5e1; padding: 3.5px 5px; text-align: left; }
-  table.print-table th { background: #f1f5f9; font-weight: 700; color: #334155; }
-  table.print-table td.num, table.print-table th.num { text-align: right; font-family: var(--mono); }
-  table.print-table tfoot td { background: #f1f5f9; font-weight: 700; border-top: 2px solid #64748b; }
-  .bom-layout-top { grid-template-columns: 260px 1fr !important; gap: 10px !important; }
-  .zone-items-grid { grid-template-columns: repeat(auto-fill, minmax(105px, 1fr)) !important; gap: 6px !important; padding: 7px !important; }
-  .zone-part-img-box { height: 58px !important; }
-  .zone-part-img-box img { max-height: 52px !important; }
-  .zone-card { break-inside: avoid; page-break-inside: avoid; }
-}
 /* ===== Price Comparison Modal ===== */
 .modal-card.cmp-modal-card { width: 1140px; }
 .cmp-header-sub { font-size: 11px; color: #cbd5e1; margin-top: 2px; }
@@ -482,12 +445,14 @@ table.cmp-table tr.cmp-best-row { background: #f8fafc; }
   background: rgba(255,255,255,0.78); padding: 4px 9px; border-radius: 5px; border: 1px solid rgba(15,23,42,0.15);
 }
 
-.bs-top-grid { display: grid; grid-template-columns: 245px 1fr; gap: 12px; align-items: start; margin-bottom: 10px; }
+.bs-top-grid { display: grid; grid-template-columns: 360px 1fr; gap: 12px; align-items: start; margin-bottom: 10px; }
+.bs-top-grid.bs-top-stacked { grid-template-columns: 1fr; }
 @media (max-width: 900px) { .bs-top-grid { grid-template-columns: 1fr; } }
 .bs-diagram-box {
-  border: 1px solid var(--border-light); border-radius: 6px; background: #f8fafc;
-  padding: 6px; display: grid; place-items: center;
+  border: 1px solid var(--border-light); border-radius: 6px; background: #fff;
+  padding: 8px; display: grid; place-items: center;
 }
+.bs-diagram-box svg { width: 100%; height: auto; display: block; }
 .bs-sec-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-muted); margin: 0 0 4px; }
 table.bs-table { width: 100%; border-collapse: collapse; font-size: 11px; }
 table.bs-table th, table.bs-table td { border: 1px solid var(--border-light); padding: 4px 6px; text-align: left; vertical-align: middle; }
@@ -501,7 +466,43 @@ table.bs-table td.ctr, table.bs-table th.ctr { text-align: center; }
   background: #dbeafe; color: #1e40af; font-family: var(--mono); font-size: 10px; font-weight: 700; margin-right: 2px;
 }
 
+.print-sheet { display: none; }
+
 @media print {
+  @page { size: A4 portrait; margin: 10mm; }
+  * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  html, body { height: auto !important; overflow: visible !important; background: #fff !important; font-size: 11px !important; }
+  .app, .modal-backdrop, #tooltip, .drop-overlay { display: none !important; }
+  .print-sheet { display: block !important; }
+  .print-header {
+    display: flex; justify-content: space-between; align-items: flex-end;
+    border-bottom: 2px solid #0f172a; padding-bottom: 6px; margin-bottom: 10px;
+  }
+  .print-header h1 { margin: 0; font-size: 16px; color: #0f172a; }
+  .print-header .print-sub { font-size: 11px; color: #475569; margin-top: 2px; }
+  .print-header .print-meta-right { text-align: right; font-size: 10.5px; color: #475569; }
+  .print-spec-grid, .print-summary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; }
+  .print-spec-box, .print-sum-card { border: 1px solid #cbd5e1; border-radius: 5px; padding: 5px 7px; background: #f8fafc; }
+  .print-sum-card.blue { background: #eff6ff; border-color: #bfdbfe; }
+  .print-sum-card.green { background: #ecfdf5; border-color: #a7f3d0; }
+  .print-sum-card.amber { background: #fffbeb; border-color: #fde68a; }
+  .print-sum-card.purple { background: #f5f3ff; border-color: #ddd6fe; }
+  .print-spec-box .k, .print-sum-card .k { font-size: 9px; text-transform: uppercase; color: #475569; font-weight: 700; }
+  .print-spec-box .v { font-size: 11px; font-weight: 700; color: #0f172a; margin-top: 1px; }
+  .print-sum-card .v { font-size: 13px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
+  .print-sum-card .sub { font-size: 9.5px; color: #475569; margin-top: 1px; }
+  .print-section-title { margin: 10px 0 4px; font-size: 12px; font-weight: 700; color: #0f172a; }
+  table.print-table { width: 100%; border-collapse: collapse; font-size: 9.8px; margin-bottom: 8px; }
+  table.print-table th, table.print-table td { border: 1px solid #cbd5e1; padding: 3.5px 5px; text-align: left; }
+  table.print-table th { background: #f1f5f9; font-weight: 700; color: #334155; }
+  table.print-table td.num, table.print-table th.num { text-align: right; font-family: var(--mono); }
+  table.print-table tfoot td { background: #f1f5f9; font-weight: 700; border-top: 2px solid #64748b; }
+  .bom-layout-top { grid-template-columns: 260px 1fr !important; gap: 10px !important; }
+  .zone-items-grid { grid-template-columns: repeat(auto-fill, minmax(105px, 1fr)) !important; gap: 6px !important; padding: 7px !important; }
+  .zone-part-img-box { height: 58px !important; }
+  .zone-part-img-box img { max-height: 52px !important; }
+  .zone-card { break-inside: avoid; page-break-inside: avoid; }
+
   .bs-station-page {
     border: none !important; padding: 0 !important; margin: 0 !important;
     break-after: page; page-break-after: always;
@@ -509,7 +510,8 @@ table.bs-table td.ctr, table.bs-table th.ctr { text-align: center; }
   .bs-station-page:last-child {
     break-after: auto; page-break-after: auto;
   }
-  .bs-top-grid { grid-template-columns: 220px 1fr !important; gap: 10px !important; }
+  .bs-top-grid { grid-template-columns: 310px 1fr !important; gap: 10px !important; }
+  .bs-top-grid.bs-top-stacked { grid-template-columns: 1fr !important; }
   table.bs-table { font-size: 9.6px !important; }
   table.bs-table th, table.bs-table td { padding: 3px 4px !important; }
 }
