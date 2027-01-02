@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SWS Multi-Product Door BOM &amp; Pricing Matrix</title>
-  <link rel="stylesheet" href="styles.css?v=4" />
+  <link rel="stylesheet" href="styles.css?v=5" />
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 </head>
@@ -35,7 +35,7 @@
       </div>
       <button type="button" class="btn btn-teal" id="comparePricesBtn">&#9878; Compare Prices</button>
       <button type="button" class="btn btn-dark" id="exportGridBtn">&#8681; Export Grid CSV</button>
-      <button type="button" class="btn btn-dark" id="adminModeBtn" title="Unlock Admin Mode (Edit Zones, Import &amp; Export Recipes)">&#128274; Admin</button>
+      <button type="button" class="btn btn-dark" id="adminModeBtn" title="Unlock Admin Mode (Edit Zones, Slat Groups, Import &amp; Export Recipes)">&#128274; Admin</button>
     </div>
   </header>
 
@@ -108,6 +108,7 @@
     <div class="tabs">
       <button type="button" class="tab-btn active" data-tab="matrixPanel">Matrix</button>
       <button type="button" class="tab-btn hidden" data-tab="recipesPanel" data-admin-only="true">Product Recipes &amp; Validator</button>
+      <button type="button" class="tab-btn hidden" data-tab="slatManagerPanel" data-admin-only="true">&#127912; Slat &amp; Colour Manager</button>
       <button type="button" class="tab-btn" data-tab="stockPanel">SWS Stock Sync</button>
     </div>
   </div>
@@ -121,6 +122,10 @@
 
     <div class="view-panel" id="recipesPanel">
       <div class="inspector" id="recipesInspector"></div>
+    </div>
+
+    <div class="view-panel" id="slatManagerPanel">
+      <div class="inspector" id="slatManagerInspector"></div>
     </div>
 
     <div class="view-panel" id="stockPanel">
@@ -299,7 +304,7 @@
       <button type="button" class="btn btn-dark" id="closeAdminPinModalBtn">&times;</button>
     </div>
     <form id="adminPinForm" class="modal-body" style="gap:10px;">
-      <label for="adminPinInput" style="font-size:12px;font-weight:600;color:var(--text-muted);">Enter Admin PIN to enable zone editing &amp; recipe import/export:</label>
+      <label for="adminPinInput" style="font-size:12px;font-weight:600;color:var(--text-muted);">Enter Admin PIN to enable zone editing, slat manager &amp; recipe import/export:</label>
       <input type="password" id="adminPinInput" inputmode="numeric" autocomplete="off" placeholder="Enter PIN" style="font-size:15px;padding:7px 10px;letter-spacing:3px;" />
       <div id="adminPinError" class="hidden" style="color:#dc2626;font-size:11.5px;font-weight:600;">Incorrect PIN. Try again.</div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
@@ -557,13 +562,14 @@
 
 <script src="js/utils.js?v=1"></script>
 <script src="js/expr.js?v=1"></script>
-<script src="js/stock-hub.js?v=3"></script>
-<script src="js/recipe-loader.js?v=3"></script>
-<script src="js/bom-engine.js?v=3"></script>
-<script src="js/ui-admin.js?v=2"></script>
+<script src="js/stock-hub.js?v=4"></script>
+<script src="js/recipe-loader.js?v=4"></script>
+<script src="js/bom-engine.js?v=4"></script>
+<script src="js/ui-admin.js?v=3"></script>
+<script src="js/ui-slat-manager.js?v=1"></script>
 <script src="js/bom-image-layout.js?v=4"></script>
 <script src="js/ui-drawer.js?v=2"></script>
-<script src="js/ui-core.js?v=2"></script>
+<script src="js/ui-core.js?v=3"></script>
 <script src="js/ui-compare.js?v=1"></script>
 <script src="js/ui-build-sheets.js?v=2"></script>
 </body>
