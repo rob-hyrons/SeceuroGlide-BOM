@@ -85,6 +85,7 @@
           format,
           code,
           desc: String(it.desc || "").trim(),
+          extendedDesc: String(it.extendedDesc || "").trim(),
           supplier: String(it.supplier || "").trim(),
           lengthM: num(it.lengthM),
           cfName,
@@ -95,7 +96,8 @@
           unitWeight: Math.max(0, num(it.unitWeightKg)),
           weightPerMetre: !!it.weightPerMetre,
           allowPo: it.allowPo !== false,
-          inStock: it.inStock !== undefined ? num(it.inStock) : undefined
+          inStock: it.inStock !== undefined ? num(it.inStock) : undefined,
+          lastIssued: String(it.lastIssued || "").trim()
         };
         stockMap.set(code, entry);
         stockList.push(entry);
@@ -163,6 +165,7 @@
     }
   }
 
+  // Emergency local Excel stock parser
   function findStockSheetInfo(wb) {
     for (const name of (wb.SheetNames || [])) {
       const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: "" });
@@ -235,6 +238,7 @@
           format: "components",
           code,
           desc,
+          extendedDesc: "",
           supplier: String(row[colFact] ?? "").trim(),
           lengthM,
           cfName,
@@ -244,7 +248,8 @@
           packQty: extractPackCount(cfName) || extractPackCount(cfDesc) || extractPackCount(desc),
           unitWeight,
           weightPerMetre,
-          allowPo: parseAllowFlag(row[colAllowPo])
+          allowPo: parseAllowFlag(row[colAllowPo]),
+          lastIssued: ""
         };
         stockMap.set(code, entry);
         stockList.push(entry);
@@ -268,6 +273,7 @@
           format: "legacy",
           code,
           desc,
+          extendedDesc: "",
           supplier: "",
           inStock: num(row[colInStock]),
           lengthM: extractStockLengthM(desc),
@@ -278,7 +284,8 @@
           packQty: extractPackCount(stockType) || extractPackCount(desc),
           unitWeight: 0,
           weightPerMetre: isPerMetreText(stockType),
-          allowPo: parseAllowFlag(row[colAllowSales])
+          allowPo: parseAllowFlag(row[colAllowSales]),
+          lastIssued: ""
         };
         stockMap.set(code, entry);
         stockList.push(entry);
@@ -400,15 +407,36 @@
     }).join(" ");
   }
 
+  function getSlatMaxAgeMonths(keyword) {
+    const kw = String(keyword || "").trim().toUpperCase();
+    const all = (SWS.state.recipes && SWS.state.recipes.slatGroups) || [];
+    const hit = all.find(r => r.keyword === kw && r.row_type === "SETTING" && r.id_or_code === "MAX_AGE_MONTHS")
+      || all.find(r => r.keyword === "*" && r.row_type === "SETTING" && r.id_or_code === "MAX_AGE_MONTHS");
+    if (hit) return Math.max(0, Number(hit.max_price) || 0);
+    return 24;
+  }
+
+  function isWithinLastIssuedMonths(isoDate, maxMonths) {
+    const months = Number(maxMonths) || 0;
+    if (months <= 0) return true;
+    const s = String(isoDate || "").trim();
+    if (!s) return true; // Keep blank dates so newly added codes still appear
+    const d = new Date(s.length === 10 ? s + "T00:00:00Z" : s);
+    if (isNaN(d.getTime())) return true;
+    const cutoff = new Date();
+    cutoff.setUTCMonth(cutoff.getUTCMonth() - months);
+    return d >= cutoff;
+  }
+
   function getDefaultTiersForKeyword(keyword) {
     const kw = String(keyword || "").trim().toUpperCase();
     return [
-      { keyword: kw, row_type: "TIER", id_or_code: "G_RF",  label: "Rollformer (In-House)", min_price: 0,    max_price: 999, notes: "rollformer" },
-      { keyword: kw, row_type: "TIER", id_or_code: "G_REN", label: "Renolit / Woodgrain",   min_price: 0,    max_price: 999, notes: "renolit" },
+      { keyword: kw, row_type: "TIER", id_or_code: "G_RF",  label: "Rollformer (In-House)", min_price: 0,    max_price: 999,  notes: "rollformer" },
+      { keyword: kw, row_type: "TIER", id_or_code: "G_REN", label: "Renolit / Woodgrain",   min_price: 0,    max_price: 999,  notes: "renolit" },
       { keyword: kw, row_type: "TIER", id_or_code: "G_T1",  label: "Tier 1 — Standard",     min_price: 0,    max_price: 1.75, notes: "tier" },
       { keyword: kw, row_type: "TIER", id_or_code: "G_T2",  label: "Tier 2 — Mid",          min_price: 1.75, max_price: 2.25, notes: "tier" },
       { keyword: kw, row_type: "TIER", id_or_code: "G_T3",  label: "Tier 3 — Special",      min_price: 2.25, max_price: 3.00, notes: "tier" },
-      { keyword: kw, row_type: "TIER", id_or_code: "G_T4",  label: "Tier 4 — Premium",      min_price: 3.00, max_price: 999, notes: "tier" }
+      { keyword: kw, row_type: "TIER", id_or_code: "G_T4",  label: "Tier 4 — Premium",      min_price: 3.00, max_price: 999,  notes: "tier" }
     ];
   }
 
@@ -429,6 +457,7 @@
     const kwRe = new RegExp(kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*"), "i");
     const { slatOverrides } = getSlatConfigRows(kw);
     const ovMap = new Map(slatOverrides.map(r => [r.id_or_code, r]));
+    const maxMonths = getSlatMaxAgeMonths(kw);
 
     const slats = [];
     for (const entry of SWS.state.stockList) {
@@ -472,6 +501,8 @@
         pricePerM: resolved.unitCost,
         unitWeight: entry.unitWeight,
         excluded: ov ? !!ov.excluded : false,
+        lastIssued: entry.lastIssued || "",
+        isStaleDate: !isWithinLastIssuedMonths(entry.lastIssued, maxMonths),
         groupOverride: ov ? ov.group_id : "",
         guideAlign: ov ? (ov.guide_align || "auto") : "auto",
         hoodAlign: ov ? (ov.hood_align || "auto") : "auto",
@@ -513,7 +544,7 @@
     if (!kw) return { slats: [], groups: [] };
 
     const allSlats = getAllRawSlatsForKeyword(kw);
-    const activeSlats = allSlats.filter(s => !s.excluded);
+    const activeSlats = allSlats.filter(s => !s.excluded && !s.isStaleDate);
     const { tiers } = getSlatConfigRows(kw);
 
     const bucketMap = new Map();
@@ -607,14 +638,12 @@
         return { codes: millCodes, needsPC: true, matchedColour: "mill" };
       }
 
-      // Direct stock code override?
       const directEntry = getStockEntry(alignVal);
       if (directEntry) {
         const isMillDirect = extractCanonicalColour(directEntry.desc, directEntry.code) === "mill";
         return { codes: [directEntry.code], needsPC: isMillDirect, matchedColour: alignVal };
       }
 
-      // Canonical colour override (e.g. "dark_brown", "white", "anthracite")
       const coatedByAlign = allMatches.filter(g => extractCanonicalColour(g.desc, g.code) === alignVal.toLowerCase());
       if (coatedByAlign.length) {
         return { codes: coatedByAlign.map(g => g.code), needsPC: false, matchedColour: alignVal };
@@ -692,7 +721,12 @@
       <div class="part-meta-grid">
         <div class="part-meta-box"><div class="k">Stock Code</div><div class="v"><code>${escapeHtml(code)}</code></div></div>
         <div class="part-meta-box"><div class="k">Zone / Group</div><div class="v">${escapeHtml((lineMeta && `${lineMeta.zone} / ${lineMeta.group}`) || "-")}</div></div>
-        <div class="part-meta-box" style="grid-column:1 / -1;"><div class="k">Description</div><div class="v">${escapeHtml((entry && entry.desc) || (lineMeta && lineMeta.desc) || "-")}</div></div>
+        <div class="part-meta-box" style="grid-column:1 / -1;">
+          <div class="k">Description</div>
+          <div class="v">${escapeHtml((entry && entry.desc) || (lineMeta && lineMeta.desc) || "-")}</div>
+          ${entry && entry.extendedDesc ? `<div style="font-size:11.5px;color:#1e40af;margin-top:3px;">${escapeHtml(entry.extendedDesc)}</div>` : ""}
+          ${entry && entry.lastIssued ? `<div style="font-size:10.5px;color:var(--text-muted);margin-top:2px;">Last Issued: ${escapeHtml(entry.lastIssued)}</div>` : ""}
+        </div>
         <div class="part-meta-box"><div class="k">BOM Unit Cost</div><div class="v">${escapeHtml(bomCost)}</div></div>
         <div class="part-meta-box"><div class="k">SWS Stock Hub</div><div class="v">${escapeHtml(stockInfo)}</div></div>
       </div>
@@ -728,6 +762,8 @@
     getSlatsForKeyword,
     getAllRawSlatsForKeyword,
     getSlatConfigRows,
+    getSlatMaxAgeMonths,
+    isWithinLastIssuedMonths,
     assignSlatToTier,
     extractStockLengthM,
     extractCanonicalColour,

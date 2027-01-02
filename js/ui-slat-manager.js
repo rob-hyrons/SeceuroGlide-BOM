@@ -47,6 +47,32 @@
     return recipes.slatGroups.filter(r => r.keyword === kw && r.row_type === "TIER");
   }
 
+  function setMaxAgeSetting(kw, monthsVal) {
+    const recipes = Engine.getRecipes();
+    recipes.slatGroups = recipes.slatGroups || [];
+    const m = Math.max(0, Math.round(Number(monthsVal) || 0));
+    let row = recipes.slatGroups.find(r => r.keyword === kw && r.row_type === "SETTING" && r.id_or_code === "MAX_AGE_MONTHS");
+    if (!row) {
+      row = {
+        keyword: kw,
+        row_type: "SETTING",
+        id_or_code: "MAX_AGE_MONTHS",
+        label: "Max Last Issued Age (Months)",
+        min_price: 0,
+        max_price: m,
+        excluded: false,
+        group_id: "",
+        guide_align: "auto",
+        hood_align: "auto",
+        bottom_slat_align: "auto",
+        notes: "0 = no date limit"
+      };
+      recipes.slatGroups.push(row);
+    } else {
+      row.max_price = m;
+    }
+  }
+
   function ensureSlatOverrideRow(kw, code) {
     const recipes = Engine.getRecipes();
     recipes.slatGroups = recipes.slatGroups || [];
@@ -97,7 +123,6 @@
   function syncUiAfterChange() {
     document.getElementById("fileStatusBadge")?.classList.add("dirty");
     if (SWS.Core && SWS.Core.refreshAll) {
-      // Refresh slat dropdown & matrix without losing current tab
       const activeTab = document.querySelector(".tab-btn.active")?.dataset.tab;
       SWS.Core.refreshAll();
       if (activeTab === "slatManagerPanel") {
@@ -123,14 +148,18 @@
     }
 
     const { tiers } = StockHub.getSlatConfigRows(selectedKw);
+    const maxAgeMonths = StockHub.getSlatMaxAgeMonths ? StockHub.getSlatMaxAgeMonths(selectedKw) : 24;
     const allRawSlats = StockHub.getAllRawSlatsForKeyword(selectedKw);
     const activeGrouped = StockHub.getSlatsForKeyword(selectedKw);
     const groupMap = new Map(activeGrouped.groups.map(g => [g.id, g]));
     const guideProf = findActiveGuideProfileForKeyword(selectedKw);
 
+    const staleCount = allRawSlats.filter(s => s.isStaleDate).length;
+
     const visibleSlats = allRawSlats.filter(s => {
-      if (statusFilter === "active" && s.excluded) return false;
+      if (statusFilter === "active" && (s.excluded || s.isStaleDate)) return false;
       if (statusFilter === "excluded" && !s.excluded) return false;
+      if (statusFilter === "stale" && !s.isStaleDate) return false;
       if (filterText) {
         const q = filterText.toLowerCase();
         if (!s.code.toLowerCase().includes(q) && !s.desc.toLowerCase().includes(q)) return false;
@@ -174,20 +203,28 @@
             ? `<span class="slat-mgr-badge ren">${s.isCutToSize ? "Renolit Cut-to-Size (No Waste)" : `Renolit (${s.stockLenM}m)`}</span>`
             : `<span class="slat-mgr-badge bar">Stock Bar (${s.stockLenM}m)</span>`);
 
+      const dateHtml = s.lastIssued
+        ? (s.isStaleDate
+            ? `<span class="slat-mgr-badge pc" title="Older than ${maxAgeMonths} months — hidden from colour dropdown">${escapeHtml(s.lastIssued)} (Stale)</span>`
+            : `<span style="font-family:var(--mono);font-size:11px;">${escapeHtml(s.lastIssued)}</span>`)
+        : `<span style="color:var(--text-muted);font-size:11px;">-</span>`;
+
       let guidePreviewHtml = "";
-      if (guideProf && !s.excluded) {
+      if (guideProf && !s.excluded && !s.isStaleDate) {
         const gRes = StockHub.findProfileCandidates(guideProf.profKw, guideProf.millDef, "guide", `slat:${s.code}`, s.code, selectedKw);
         guidePreviewHtml = gRes.needsPC
           ? `<span class="slat-mgr-badge pc" style="margin-top:2px;">&rarr; ${escapeHtml(gRes.codes[0] || "Mill")} + PC</span>`
           : `<span class="slat-mgr-badge rf" style="margin-top:2px;">&rarr; ${escapeHtml(gRes.codes.join("/"))} (Pre-coated)</span>`;
       }
 
+      const isHiddenFromDropdown = s.excluded || s.isStaleDate;
       return `
-        <tr class="${s.excluded ? "slat-mgr-excluded" : ""}" data-slat-code="${escapeHtml(s.code)}">
+        <tr class="${isHiddenFromDropdown ? "slat-mgr-excluded" : ""}" data-slat-code="${escapeHtml(s.code)}">
           <td style="text-align:center;"><input type="checkbox" data-slat-active="1" ${!s.excluded ? "checked" : ""} /></td>
           <td><code><strong>${escapeHtml(s.code)}</strong></code></td>
           <td>${escapeHtml(s.desc)}</td>
           <td class="num" style="font-family:var(--mono);"><strong>&pound;${s.pricePerM.toFixed(2)}</strong></td>
+          <td>${dateHtml}</td>
           <td>${typeBadge}</td>
           <td style="min-width:190px;">
             <div style="display:flex;gap:3px;align-items:center;">
@@ -213,13 +250,15 @@
       <div class="lookup-topbar">
         <div class="info">
           <strong>Slat Groups &amp; Colour Alignment Manager</strong>
-          Exclude non-slat items, manage <strong>Rollformer</strong> / <strong>Renolit</strong> / <strong>Price Tier</strong> bounds, move colours between groups, and align Guide / Hood / Bottom Slat finishes. Stored in the <strong>Slat_Groups</strong> tab when you export <code>Product-Recipes.xlsx</code>.
+          Filter colours by <strong>Last Issued</strong> age, exclude non-slat items, manage <strong>Rollformer</strong> / <strong>Renolit</strong> / <strong>Price Tiers</strong>, and align Guide / Hood / Bottom Slat finishes. Stored in the <strong>Slat_Groups</strong> tab on export.
         </div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <label style="font-size:12px;font-weight:700;">Slat Keyword:</label>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+          <label style="font-size:12px;font-weight:700;">Keyword:</label>
           <select id="slatMgrKwSelect">
             ${kws.map(k => `<option value="${escapeHtml(k)}" ${k === selectedKw ? "selected" : ""}>${escapeHtml(k)}</option>`).join("")}
           </select>
+          <label for="slatMgrMaxAgeInput" style="font-size:12px;font-weight:700;" title="Hide colours not issued within X months (0 = show all)">Last Issued &le; (months):</label>
+          <input type="number" id="slatMgrMaxAgeInput" min="0" max="240" step="1" value="${maxAgeMonths}" style="width:62px;font-family:var(--mono);font-weight:700;" />
           <button type="button" class="btn btn-green" id="slatMgrExportXlsxBtn">&#8681; Export Recipes (.xlsx)</button>
         </div>
       </div>
@@ -246,13 +285,14 @@
 
       <div class="card">
         <h3>
-          <span>2. Individual Slat Colours &amp; Guide / Hood / Bottom Slat Alignment (${visibleSlats.length} shown of ${allRawSlats.length})</span>
+          <span>2. Individual Slat Colours &amp; Alignments (${visibleSlats.length} shown of ${allRawSlats.length}${staleCount ? ` &bull; ${staleCount} hidden by >${maxAgeMonths}m filter` : ""})</span>
           <span style="display:flex;gap:8px;align-items:center;">
             <input type="text" id="slatMgrSearchInput" placeholder="Search code or colour..." value="${escapeHtml(filterText)}" style="width:180px;" />
             <select id="slatMgrStatusFilter">
               <option value="all" ${statusFilter === "all" ? "selected" : ""}>All (${allRawSlats.length})</option>
-              <option value="active" ${statusFilter === "active" ? "selected" : ""}>Active Only</option>
-              <option value="excluded" ${statusFilter === "excluded" ? "selected" : ""}>Excluded Only</option>
+              <option value="active" ${statusFilter === "active" ? "selected" : ""}>Active in Dropdown</option>
+              <option value="stale" ${statusFilter === "stale" ? "selected" : ""}>Stale (&gt; ${maxAgeMonths}m) (${staleCount})</option>
+              <option value="excluded" ${statusFilter === "excluded" ? "selected" : ""}>Manually Excluded</option>
             </select>
           </span>
         </h3>
@@ -263,6 +303,7 @@
               <th>Code</th>
               <th>Description</th>
               <th class="num">&pound;/m</th>
+              <th>Last Issued</th>
               <th>Type / Waste</th>
               <th>Group Assignment</th>
               <th>Guide Align</th>
@@ -270,7 +311,7 @@
               <th>Bottom Slat Align</th>
             </tr>
           </thead>
-          <tbody id="slatMgrSlatsBody">${slatRowsHtml || `<tr><td colspan="9" style="text-align:center;padding:12px;">No matching items found.</td></tr>`}</tbody>
+          <tbody id="slatMgrSlatsBody">${slatRowsHtml || `<tr><td colspan="10" style="text-align:center;padding:12px;">No matching items found.</td></tr>`}</tbody>
         </table>
       </div>
     `;
@@ -286,6 +327,12 @@
     }
     if (e.target.id === "slatMgrStatusFilter") {
       statusFilter = e.target.value;
+      render();
+      return;
+    }
+    if (e.target.id === "slatMgrMaxAgeInput") {
+      setMaxAgeSetting(selectedKw, e.target.value);
+      syncUiAfterChange();
       render();
       return;
     }
