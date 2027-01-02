@@ -6,6 +6,19 @@
   const fmtGBP = SWS.fmtGBP;
   const escapeHtml = SWS.escapeHtml;
 
+  let editingCustomId = null;
+  let pendingAttachment = null; // { name, type, isPdf, dataUrl, pageImages }
+
+  function getCustomLineTotal(cl) {
+    const qty = Number(cl.qty) || 0;
+    const cost = Number(cl.cost) || 0;
+    const lenMm = Number(cl.lenMm) || 0;
+    if (cl.costMode === "per_m" && lenMm > 0) {
+      return qty * (lenMm / 1000) * cost;
+    }
+    return qty * cost;
+  }
+
   function renderStockCodeBtnHtml(code) {
     const clean = String(code || "").trim();
     if (!clean || clean === "-") return "<code>-</code>";
@@ -37,7 +50,7 @@
 
     drawerState.customLines.forEach(cl => {
       if (cl.enabled) {
-        matTotal += (Number(cl.qty) || 0) * (Number(cl.cost) || 0);
+        matTotal += getCustomLineTotal(cl);
       }
     });
 
@@ -77,20 +90,37 @@
   }
 
   function renderCustomBomRowHtml(cl) {
-    const lineTotal = (Number(cl.qty) || 0) * (Number(cl.cost) || 0);
+    const lineTotal = getCustomLineTotal(cl);
+    const hasAtt = !!(cl.attachment && cl.attachment.dataUrl);
+    const attIco = hasAtt ? (cl.attachment.isPdf ? "&#128196;" : "&#128247;") : "";
+    const metaParts = [cl.rules, cl.notes].filter(Boolean);
+    const metaHtml = metaParts.length
+      ? `<div style="font-size:10px;color:var(--text-muted);">${escapeHtml(metaParts.join(" • "))}</div>`
+      : "";
+    const codeDisplay = escapeHtml(cl.code || "CUSTOM");
+    const codeCell = hasAtt
+      ? `<button type="button" class="stock-code-btn has-img" data-open-custom-attach="${cl.id}" title="View attached ${cl.attachment.isPdf ? "PDF" : "image"}">${attIco} ${codeDisplay}</button>`
+      : `<code><strong>${codeDisplay}</strong></code>`;
+
     return `
       <tr class="custom-bom-row ${cl.enabled ? "" : "deselected-row"}" data-custom-id="${cl.id}">
         <td class="cb-cell"><input type="checkbox" class="custom-line-cb" data-custom-id="${cl.id}" ${cl.enabled ? "checked" : ""} /></td>
-        <td><input type="text" class="bom-edit-input bom-code-in" data-custom-id="${cl.id}" data-field="code" placeholder="Code" value="${escapeHtml(cl.code)}" /></td>
-        <td><span class="pill pill-f">Accessories</span></td>
-        <td><input type="text" class="bom-edit-input bom-desc-in" data-custom-id="${cl.id}" data-field="desc" placeholder="Description" value="${escapeHtml(cl.desc)}" /></td>
-        <td class="num"><input type="number" class="bom-edit-input bom-num-in" data-custom-id="${cl.id}" data-field="qty" min="0" step="1" value="${cl.qty}" /></td>
+        <td>${codeCell}</td>
+        <td><span class="pill pill-f">${escapeHtml(cl.zone || "Accessories")}</span></td>
+        <td>
+          <strong>${escapeHtml(cl.desc || "Custom Item")}</strong>
+          ${metaHtml}
+        </td>
+        <td class="num">${cl.qty}</td>
+        <td class="num">${cl.lenMm ? Math.round(cl.lenMm) : "-"}</td>
+        <td class="num">${lineTotal.toFixed(2)}</td>
         <td class="num">-</td>
-        <td class="num"><input type="number" class="bom-edit-input bom-num-in" data-custom-id="${cl.id}" data-field="cost" min="0" step="0.01" title="Unit Cost (£)" value="${cl.cost}" /></td>
-        <td class="num">-</td>
-        <td class="num"><strong class="custom-line-total">${lineTotal.toFixed(2)}</strong></td>
-        <td><span class="pill pill-l">Custom</span></td>
-        <td class="action-cell"><button type="button" class="btn-icon-del" data-remove-custom="${cl.id}" title="Remove line">&times;</button></td>
+        <td class="num"><strong>${lineTotal.toFixed(2)}</strong></td>
+        <td><span class="pill pill-l">${escapeHtml(cl.ruleTag || "Custom")}</span></td>
+        <td class="action-cell" style="white-space:nowrap;">
+          <button type="button" class="btn-icon-edit" data-edit-custom="${cl.id}" title="Edit custom line &amp; attachment">&#9998;</button>
+          <button type="button" class="btn-icon-del" data-remove-custom="${cl.id}" title="Remove line">&times;</button>
+        </td>
       </tr>
     `;
   }
@@ -187,7 +217,7 @@
               <th class="num">Waste (&pound;)</th>
               <th class="num">Total (&pound;)</th>
               <th>Rule</th>
-              <th>Waste Rule</th>
+              <th>Waste / Edit</th>
             </tr>
           </thead>
           <tbody id="bomLinesTbody">
@@ -216,7 +246,7 @@
 
         <div class="bom-add-bar">
           <button type="button" class="btn btn-primary" id="addCustomBomLineBtn">+ Add Custom Line</button>
-          <span style="font-size:11px;color:var(--text-muted);">Click any stock code to view its photo, details &amp; PDF drawing, or untick a row to exclude it.</span>
+          <span style="font-size:11px;color:var(--text-muted);">Add special parts with a Build Zone, Cut Length, Rules &amp; Image/PDF attachment for the factory build sheets.</span>
         </div>
       </div>
 
@@ -263,6 +293,202 @@
     refreshDrawerTotalsUI();
   }
 
+  async function rasterisePdfDataUrl(dataUrl) {
+    if (!global.pdfjsLib) return [];
+    try {
+      if (!global.pdfjsLib.GlobalWorkerOptions.workerSrc) {
+        global.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      }
+      const base64 = dataUrl.split(",")[1];
+      const bin = atob(base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const pdf = await global.pdfjsLib.getDocument({ data: bytes }).promise;
+      const pages = [];
+      const maxPages = Math.min(pdf.numPages, 4);
+      for (let p = 1; p <= maxPages; p++) {
+        const page = await pdf.getPage(p);
+        const vp = page.getViewport({ scale: 1.5 });
+        const canvas = document.createElement("canvas");
+        canvas.width = vp.width;
+        canvas.height = vp.height;
+        await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+        pages.push(canvas.toDataURL("image/png"));
+      }
+      return pages;
+    } catch {
+      return [];
+    }
+  }
+
+  function renderAttachmentPreview() {
+    const prev = document.getElementById("clAttachPreview");
+    const remBtn = document.getElementById("clRemoveAttachBtn");
+    if (!prev || !remBtn) return;
+
+    if (!pendingAttachment) {
+      prev.classList.add("hidden");
+      prev.innerHTML = "";
+      remBtn.classList.add("hidden");
+      return;
+    }
+
+    remBtn.classList.remove("hidden");
+    prev.classList.remove("hidden");
+    const thumbSrc = pendingAttachment.isPdf
+      ? (pendingAttachment.pageImages && pendingAttachment.pageImages[0]) || ""
+      : pendingAttachment.dataUrl;
+
+    const thumbHtml = thumbSrc
+      ? `<img src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(pendingAttachment.name)}" />`
+      : `<span style="font-size:24px;">&#128196;</span>`;
+
+    const extra = pendingAttachment.isPdf && pendingAttachment.pageImages?.length
+      ? ` (${pendingAttachment.pageImages.length} page${pendingAttachment.pageImages.length === 1 ? "" : "s"} ready to print)`
+      : (pendingAttachment.isPdf ? " (PDF attached)" : " (Image ready to print)");
+
+    prev.innerHTML = `${thumbHtml}<div><strong>${escapeHtml(pendingAttachment.name)}</strong><div style="font-size:11px;color:var(--text-muted);">${escapeHtml(extra)}</div></div>`;
+  }
+
+  function openCustomLineModal(existingLine) {
+    const modal = document.getElementById("customLineModal");
+    if (!modal) return;
+    if (SWS.Admin && SWS.Admin.populateStockDatalist) SWS.Admin.populateStockDatalist();
+
+    editingCustomId = existingLine ? existingLine.id : null;
+    document.getElementById("customLineModalTitle").textContent = existingLine
+      ? "Edit Special / Custom BOM Line"
+      : "Add Special / Custom BOM Line";
+    document.getElementById("saveCustomLineBtn").textContent = existingLine
+      ? "Save Changes"
+      : "+ Add Custom Line";
+
+    document.getElementById("clZone").value = existingLine?.zone || "Accessories";
+    document.getElementById("clCode").value = existingLine?.code || "";
+    document.getElementById("clDesc").value = existingLine?.desc || "";
+    document.getElementById("clQty").value = existingLine ? existingLine.qty : 1;
+    document.getElementById("clLenMm").value = existingLine ? (existingLine.lenMm || 0) : 0;
+    document.getElementById("clCostMode").value = existingLine?.costMode || "per_each";
+    document.getElementById("clCost").value = existingLine ? (existingLine.cost || 0) : 0;
+    document.getElementById("clRuleTag").value = existingLine?.ruleTag || "Custom";
+    document.getElementById("clRules").value = existingLine?.rules || "";
+    document.getElementById("clNotes").value = existingLine?.notes || "";
+    document.getElementById("clFileInput").value = "";
+
+    pendingAttachment = existingLine?.attachment ? Object.assign({}, existingLine.attachment) : null;
+    renderAttachmentPreview();
+
+    modal.classList.add("active");
+    setTimeout(() => document.getElementById("clDesc").focus(), 30);
+  }
+
+  function closeCustomLineModal() {
+    document.getElementById("customLineModal")?.classList.remove("active");
+    editingCustomId = null;
+    pendingAttachment = null;
+  }
+
+  function openCustomAttachmentPreview(cl) {
+    if (!cl || !cl.attachment) return;
+    if (cl.attachment.isPdf) {
+      const win = global.open("", "_blank");
+      if (win) {
+        win.document.write(`<iframe src="${cl.attachment.dataUrl}" style="border:0;width:100%;height:100vh;"></iframe>`);
+      }
+      return;
+    }
+    const imgModal = document.getElementById("partImageModal");
+    if (!imgModal) return;
+    document.getElementById("partImageModalTitle").textContent = `Custom Part — ${cl.code || "CUSTOM"}`;
+    document.getElementById("partImageModalFooterNote").textContent = `Attached to ${cl.zone || "Accessories"}`;
+    document.getElementById("openPartPdfFromModalBtn")?.classList.add("hidden");
+    document.getElementById("partImageModalBody").innerHTML = `
+      <div class="part-preview-wrap"><img src="${escapeHtml(cl.attachment.dataUrl)}" class="part-preview-img" alt="${escapeHtml(cl.desc)}" /></div>
+      <div class="part-meta-grid">
+        <div class="part-meta-box"><div class="k">Description</div><div class="v">${escapeHtml(cl.desc)}</div></div>
+        <div class="part-meta-box"><div class="k">Build Zone / Cut</div><div class="v">${escapeHtml(cl.zone)} &bull; Qty ${cl.qty}${cl.lenMm ? ` @ ${cl.lenMm}mm` : ""}</div></div>
+      </div>
+    `;
+    imgModal.classList.add("active");
+  }
+
+  // Custom line modal listeners
+  document.getElementById("closeCustomLineModalBtn")?.addEventListener("click", closeCustomLineModal);
+  document.getElementById("cancelCustomLineBtn")?.addEventListener("click", closeCustomLineModal);
+  document.getElementById("customLineModal")?.addEventListener("click", e => {
+    if (e.target.id === "customLineModal") closeCustomLineModal();
+  });
+
+  document.getElementById("clCode")?.addEventListener("change", e => {
+    const code = String(e.target.value || "").trim().toUpperCase();
+    const entry = StockHub.getStockEntry(code);
+    if (entry) {
+      const descEl = document.getElementById("clDesc");
+      const costEl = document.getElementById("clCost");
+      if (descEl && !descEl.value.trim()) descEl.value = entry.desc;
+      if (costEl && (!costEl.value || parseFloat(costEl.value) === 0)) {
+        costEl.value = StockHub.resolveUnitCost(entry, "auto").unitCost.toFixed(2);
+      }
+    }
+  });
+
+  document.getElementById("clFileInput")?.addEventListener("change", e => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+    const reader = new FileReader();
+    reader.onload = async ev => {
+      const dataUrl = String(ev.target.result || "");
+      const pageImages = isPdf ? await rasterisePdfDataUrl(dataUrl) : [];
+      pendingAttachment = {
+        name: file.name,
+        type: file.type || (isPdf ? "application/pdf" : "image/png"),
+        isPdf,
+        dataUrl,
+        pageImages
+      };
+      renderAttachmentPreview();
+    };
+    reader.readAsDataURL(file);
+  });
+
+  document.getElementById("clRemoveAttachBtn")?.addEventListener("click", () => {
+    pendingAttachment = null;
+    document.getElementById("clFileInput").value = "";
+    renderAttachmentPreview();
+  });
+
+  document.getElementById("customLineForm")?.addEventListener("submit", e => {
+    e.preventDefault();
+    if (!SWS.state.selectedCell?.result) return;
+
+    const data = {
+      zone: document.getElementById("clZone").value || "Accessories",
+      code: String(document.getElementById("clCode").value || "").trim().toUpperCase() || "CUSTOM",
+      desc: String(document.getElementById("clDesc").value || "").trim() || "Custom Item",
+      qty: Math.max(0, parseFloat(document.getElementById("clQty").value) || 0),
+      lenMm: Math.max(0, parseFloat(document.getElementById("clLenMm").value) || 0),
+      costMode: document.getElementById("clCostMode").value || "per_each",
+      cost: Math.max(0, parseFloat(document.getElementById("clCost").value) || 0),
+      ruleTag: document.getElementById("clRuleTag").value || "Custom",
+      rules: String(document.getElementById("clRules").value || "").trim(),
+      notes: String(document.getElementById("clNotes").value || "").trim(),
+      attachment: pendingAttachment ? Object.assign({}, pendingAttachment) : null
+    };
+
+    const list = SWS.state.drawerState.customLines;
+    if (editingCustomId !== null) {
+      const existing = list.find(c => c.id === editingCustomId);
+      if (existing) Object.assign(existing, data);
+    } else {
+      list.push(Object.assign({ id: SWS.state.nextCustomId++, enabled: true }, data));
+    }
+
+    closeCustomLineModal();
+    openDrawer(SWS.state.selectedCell.result);
+  });
+
   const drawerBodyEl = document.getElementById("drawerBody");
 
   drawerBodyEl.addEventListener("change", e => {
@@ -294,26 +520,15 @@
     }
   });
 
-  drawerBodyEl.addEventListener("input", e => {
-    const inp = e.target.closest("input.bom-edit-input");
-    if (!inp) return;
-    const id = parseInt(inp.dataset.customId, 10);
-    const field = inp.dataset.field;
-    const cl = SWS.state.drawerState.customLines.find(c => c.id === id);
-    if (!cl) return;
-
-    if (field === "code") cl.code = inp.value;
-    else if (field === "desc") cl.desc = inp.value;
-    else if (field === "qty") cl.qty = Math.max(0, parseFloat(inp.value) || 0);
-    else if (field === "cost") cl.cost = Math.max(0, parseFloat(inp.value) || 0);
-
-    const tr = inp.closest("tr");
-    const totEl = tr?.querySelector(".custom-line-total");
-    if (totEl) totEl.textContent = ((Number(cl.qty) || 0) * (Number(cl.cost) || 0)).toFixed(2);
-    refreshDrawerTotalsUI();
-  });
-
   drawerBodyEl.addEventListener("click", e => {
+    const attBtn = e.target.closest("button[data-open-custom-attach]");
+    if (attBtn) {
+      const id = parseInt(attBtn.dataset.openCustomAttach, 10);
+      const cl = SWS.state.drawerState.customLines.find(c => c.id === id);
+      openCustomAttachmentPreview(cl);
+      return;
+    }
+
     const partBtn = e.target.closest("button[data-part-code]");
     if (partBtn) {
       const code = partBtn.dataset.partCode;
@@ -332,14 +547,15 @@
     }
 
     if (e.target.closest("#addCustomBomLineBtn")) {
-      const cl = { id: SWS.state.nextCustomId++, enabled: true, code: "", desc: "", qty: 1, cost: 0 };
-      SWS.state.drawerState.customLines.push(cl);
-      const tbody = document.getElementById("bomLinesTbody");
-      if (tbody) {
-        tbody.insertAdjacentHTML("beforeend", renderCustomBomRowHtml(cl));
-        tbody.querySelector(`tr[data-custom-id="${cl.id}"] input[data-field="code"]`)?.focus();
-      }
-      refreshDrawerTotalsUI();
+      openCustomLineModal(null);
+      return;
+    }
+
+    const editBtn = e.target.closest("button[data-edit-custom]");
+    if (editBtn) {
+      const id = parseInt(editBtn.dataset.editCustom, 10);
+      const cl = SWS.state.drawerState.customLines.find(c => c.id === id);
+      if (cl) openCustomLineModal(cl);
       return;
     }
 
@@ -379,8 +595,8 @@
     const activeCustomRows = drawerState.customLines
       .filter(cl => cl.enabled)
       .map(cl => {
-        const lineTot = (Number(cl.qty) || 0) * (Number(cl.cost) || 0);
-        return [cl.code, "Accessories", cl.desc, cl.qty, "", lineTot.toFixed(2), "0.00", lineTot.toFixed(2), "Custom", "No waste"];
+        const lineTot = getCustomLineTotal(cl);
+        return [cl.code, cl.zone || "Accessories", cl.desc, cl.qty, cl.lenMm || "", lineTot.toFixed(2), "0.00", lineTot.toFixed(2), cl.ruleTag || "Custom", cl.rules || cl.notes || "No waste"];
       });
 
     const mfgCsvRows = res.mfgBreakdown.map(s => [s.name, s.formula, `${s.time.toFixed(2)} min`, s.cost.toFixed(2)]);
@@ -434,18 +650,18 @@
     const activeCustomRows = drawerState.customLines
       .filter(cl => cl.enabled)
       .map(cl => {
-        const lineTot = (Number(cl.qty) || 0) * (Number(cl.cost) || 0);
+        const lineTot = getCustomLineTotal(cl);
         return `
           <tr>
             <td><code>${escapeHtml(cl.code || "-")}</code></td>
-            <td>Accessories</td>
-            <td>${escapeHtml(cl.desc || "Custom Item")}</td>
+            <td>${escapeHtml(cl.zone || "Accessories")}</td>
+            <td>${escapeHtml(cl.desc || "Custom Item")}${cl.rules || cl.notes ? ` (${escapeHtml([cl.rules, cl.notes].filter(Boolean).join(" • "))})` : ""}</td>
             <td class="num">${cl.qty}</td>
-            <td class="num">-</td>
+            <td class="num">${cl.lenMm ? Math.round(cl.lenMm) : "-"}</td>
             <td class="num">${lineTot.toFixed(2)}</td>
             <td class="num">-</td>
             <td class="num"><strong>${lineTot.toFixed(2)}</strong></td>
-            <td>Custom</td>
+            <td>${escapeHtml(cl.ruleTag || "Custom")}</td>
           </tr>
         `;
       }).join("");
@@ -518,6 +734,8 @@
 
   SWS.Drawer = {
     openDrawer,
-    computeDrawerTotals
+    computeDrawerTotals,
+    getCustomLineTotal,
+    openCustomAttachmentPreview
   };
 })(window);
