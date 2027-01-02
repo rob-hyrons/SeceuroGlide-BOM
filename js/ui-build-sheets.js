@@ -38,12 +38,16 @@
     (ds.customLines || []).forEach(cl => {
       if (!cl.enabled) return;
       activeLines.push({
+        isCustom: true,
         code: cl.code || "CUSTOM",
-        zone: "Accessories",
+        zone: cl.zone || "Accessories",
         group: "Custom",
         desc: cl.desc || "Custom Item",
         qty: Number(cl.qty) || 1,
-        lenMm: 0
+        lenMm: Number(cl.lenMm) || 0,
+        rules: cl.rules || "",
+        notes: cl.notes || "",
+        attachment: cl.attachment || null
       });
     });
 
@@ -100,11 +104,11 @@
     const r = door.res;
     const axleLen = Math.max(200, Math.round(r.axleLen || 1000));
 
-    // Prefer locking strap / attachment lines (1 per position), else fall back to axle collar count
-    const strapLine = door.activeLines.find(l => /^(?:AX070L0|AX075C2|AX060L0)$/i.test(String(l.code || "").trim()))
-      || door.activeLines.find(l => /autolock|secublock|strap/i.test(String(l.desc || "")) && !/ring/i.test(String(l.desc || "")));
+    // Prefer locking strap / hinge attachment lines (1 per position), else fall back to axle collar count
+    const strapLine = door.activeLines.find(l => /^(?:AX070L0|AX075C2|AX060L0|AX930C0)$/i.test(String(l.code || "").trim()))
+      || door.activeLines.find(l => /autolock|secublock|strap|hinge/i.test(String(l.desc || "")) && !/ring|moulding/i.test(String(l.desc || "")));
     const collarOnlyLine = door.activeLines.find(l => /^(?:AX600C0|AX701C0)$/i.test(String(l.code || "").trim()))
-      || door.activeLines.find(l => /collar/i.test(String(l.desc || "")) && !/ring/i.test(String(l.desc || "")));
+      || door.activeLines.find(l => /collar/i.test(String(l.desc || "")) && !/ring|moulding/i.test(String(l.desc || "")));
 
     const count = strapLine
       ? Math.max(2, Math.round(strapLine.qty))
@@ -198,7 +202,9 @@
       `;
     });
 
-    const owLabel = single ? `OW: ${r.ow} mm  •  Axle Cut: ${layout.axleLen} mm  •  ${N} Collars @ ${layout.stepMm} mm centres` : `Multiple Doors — Datum from Left End of Axle (See Door Cut Schedule)`;
+    const owLabel = single
+      ? `OW: ${r.ow} mm  •  Axle Cut: ${layout.axleLen} mm  •  ${N} Attachments @ ${layout.stepMm} mm centres`
+      : `Multiple Doors — Datum from Left End of Axle (See Door Cut Schedule)`;
 
     return `
       <svg viewBox="0 0 640 218" style="max-width:660px;font-family:Inter,Arial,sans-serif;" xmlns="http://www.w3.org/2000/svg">
@@ -211,7 +217,6 @@
           </marker>
         </defs>
 
-        <!-- Overall Axle Dimension -->
         <line x1="${axleLeftX}" y1="${dimTopY - 6}" x2="${axleLeftX}" y2="${axleY}" stroke="#1d4ed8" stroke-width="0.9"/>
         <line x1="${axleRightX}" y1="${dimTopY - 6}" x2="${axleRightX}" y2="${axleY}" stroke="#1d4ed8" stroke-width="0.9"/>
         <line x1="${axleLeftX + 2}" y1="${dimTopY}" x2="${axleRightX - 2}" y2="${dimTopY}" stroke="#1d4ed8" stroke-width="1.2"
@@ -221,10 +226,8 @@
           ${single ? `Axle Cut: ${layout.axleLen} mm` : "Axle Cut (See Table)"}
         </text>
 
-        <!-- Staggered Collar Datum Dimensions -->
         ${dimsHtml}
 
-        <!-- Box, Endplates, Axle & Motor -->
         <rect x="${axleLeftX - 10}" y="${boxY}" width="${axleDrawW + 20}" height="${boxH}" fill="#fefce8" stroke="#334155" stroke-width="1.1"/>
         <rect x="${axleLeftX - 10}" y="${boxY}" width="8" height="${boxH}" fill="#e2e8f0" stroke="#334155" stroke-width="0.9"/>
         <rect x="${axleRightX + 2}" y="${boxY}" width="8" height="${boxH}" fill="#e2e8f0" stroke="#334155" stroke-width="0.9"/>
@@ -232,7 +235,6 @@
         <rect x="${axleLeftX + 2}" y="${axleY + 2}" width="132" height="${axleH - 4}" fill="#f1f5f9" stroke="#475569" stroke-width="0.9" stroke-dasharray="3,2"/>
         <text x="${axleLeftX + 68}" y="${axleY + 12}" text-anchor="middle" font-size="8.5" font-weight="600" fill="#475569">MOTOR</text>
 
-        <!-- Shaded Collars -->
         ${collarsHtml}
 
         <text x="320" y="206" text-anchor="middle" font-size="10" font-weight="700" fill="#334155">${escapeHtml(owLabel)}</text>
@@ -248,7 +250,7 @@
     const uid = `gd${Math.random().toString(36).slice(2, 7)}`;
     const topY = 24;
     const botY = 282;
-    const guideH = botY - topY; // 258
+    const guideH = botY - topY;
     const leftGuideX = 202;
     const rightGuideX = 308;
     const guideW = 24;
@@ -302,7 +304,6 @@
           </marker>
         </defs>
 
-        <!-- Overall Guide Height -->
         <line x1="${overallX - 6}" y1="${topY}" x2="${leftGuideX}" y2="${topY}" stroke="#0284c7" stroke-width="0.9"/>
         <line x1="${overallX - 6}" y1="${botY}" x2="${leftGuideX}" y2="${botY}" stroke="#0f172a" stroke-width="1"/>
         <line x1="${overallX}" y1="${topY + 2}" x2="${overallX}" y2="${botY - 2}" stroke="#0284c7" stroke-width="1.2"
@@ -311,16 +312,13 @@
         <text x="${overallX + 3}" y="155" text-anchor="middle" font-size="10" font-weight="800" fill="#0369a1"
           transform="rotate(-90 ${overallX + 3} 155)">${single ? `${layout.gh} mm` : "GH"}</text>
 
-        <!-- Staggered Hole Heights from Bottom -->
         ${dimsHtml}
 
-        <!-- Curtain Outline & Left/Right Guides -->
         <rect x="${leftGuideX + guideW}" y="${topY}" width="${rightGuideX - leftGuideX - guideW}" height="${guideH}" fill="#f8fafc" stroke="#94a3b8" stroke-width="0.9"/>
         ${slatsHtml}
         <rect x="${leftGuideX}" y="${topY}" width="${guideW}" height="${guideH}" fill="#e0f2fe" stroke="#0369a1" stroke-width="1.2"/>
         <rect x="${rightGuideX}" y="${topY}" width="${guideW}" height="${guideH}" fill="#e0f2fe" stroke="#0369a1" stroke-width="1.2"/>
 
-        <!-- Drilled Fixing Holes -->
         ${holesHtml}
 
         <text x="180" y="302" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0c4a6e">${escapeHtml(botCaption)}</text>
@@ -384,7 +382,7 @@
             <tr>
               <th>Door</th><th class="ctr">Qty</th><th>Product &amp; Size</th>
               <th class="num">EP / Box</th><th class="num">Axle Cut</th><th class="num">Box Cut</th>
-              <th class="ctr">Collars</th><th>Collar Datum from Axle End (mm)</th><th>Motor / SB</th>
+              <th class="ctr">Attach</th><th>Datum from Axle End (mm)</th><th>Motor / SB</th>
             </tr>
           </thead>
           <tbody>
@@ -504,7 +502,8 @@
       d.activeLines.forEach(l => {
         if (classifyLineStation(l) !== stationKey) return;
         const lenRounded = l.lenMm ? Math.round(l.lenMm) : 0;
-        const groupKey = `${l.code}|${lenRounded}|${l.desc}`;
+        const attName = l.attachment ? l.attachment.name : "";
+        const groupKey = `${l.code}|${lenRounded}|${l.desc}|${l.rules || ""}|${l.notes || ""}|${attName}`;
         const totalQty = l.qty * d.qty;
         const doorBadge = d.qty > 1 ? `${d.tag}(×${d.qty})` : d.tag;
 
@@ -518,6 +517,9 @@
             desc: l.desc,
             lenMm: lenRounded,
             qty: totalQty,
+            rules: l.rules || "",
+            notes: l.notes || "",
+            attachment: l.attachment || null,
             doors: [doorBadge]
           };
           map.set(groupKey, rec);
@@ -538,14 +540,25 @@
 
     const rowsHtml = parts.length
       ? parts.map(p => {
-          const imgSrc = showPhotos ? StockHub.getPartImageSrc(p.code) : "";
+          const customThumb = p.attachment
+            ? (p.attachment.isPdf ? (p.attachment.pageImages && p.attachment.pageImages[0]) : p.attachment.dataUrl)
+            : "";
+          const imgSrc = showPhotos ? (customThumb || StockHub.getPartImageSrc(p.code)) : "";
           const totalM = p.lenMm > 0 ? `${((p.qty * p.lenMm) / 1000).toFixed(2)} m` : "-";
+          const extraMeta = [p.rules, p.notes].filter(Boolean);
+          const extraHtml = extraMeta.length
+            ? `<div style="font-size:9.5px;color:#1e40af;margin-top:1px;">${escapeHtml(extraMeta.join(" • "))}</div>`
+            : "";
+          const imgCell = imgSrc
+            ? `<img class="bs-thumb" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(p.code)}" />`
+            : (p.attachment?.isPdf ? `<span style="font-size:15px;">&#128196;</span>` : "-");
+
           return `
             <tr>
               <td>${p.doors.map(t => `<span class="bs-door-tag">${escapeHtml(t)}</span>`).join("")}</td>
-              ${showPhotos ? `<td class="ctr">${imgSrc ? `<img class="bs-thumb" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(p.code)}" />` : "-"}</td>` : ""}
+              ${showPhotos ? `<td class="ctr">${imgCell}</td>` : ""}
               <td><code><strong>${escapeHtml(p.code)}</strong></code></td>
-              <td>${escapeHtml(p.desc)}</td>
+              <td>${escapeHtml(p.desc)}${extraHtml}</td>
               <td class="num"><strong>${p.qty}</strong></td>
               <td class="num"><strong>${p.lenMm > 0 ? p.lenMm : "-"}</strong></td>
               <td class="num">${totalM}</td>
@@ -554,6 +567,30 @@
           `;
         }).join("")
       : `<tr><td colspan="${showPhotos ? 8 : 7}" style="text-align:center;padding:12px;color:var(--text-muted);">No active components required at this build station for the selected door(s).</td></tr>`;
+
+    const attachParts = parts.filter(p => p.attachment && p.attachment.dataUrl);
+    const attachHtml = attachParts.length
+      ? `<div class="bs-attachments-wrap">
+           <div class="bs-sec-lbl">Attached Custom Drawings &amp; Specifications</div>
+           ${attachParts.map(p => {
+             const att = p.attachment;
+             const imgs = att.isPdf ? (att.pageImages || []) : [att.dataUrl];
+             const meta = [p.doors.join(", "), p.lenMm ? `Cut: ${p.lenMm}mm` : "", p.rules, p.notes].filter(Boolean).join(" • ");
+             const body = imgs.length
+               ? imgs.map((src, i) => `<img class="bs-attach-img" src="${escapeHtml(src)}" alt="${escapeHtml(att.name)} p${i + 1}" />`).join("")
+               : `<div style="padding:10px;font-size:11.5px;color:var(--text-muted);">&#128196; PDF attached: <strong>${escapeHtml(att.name)}</strong></div>`;
+             return `
+               <div class="bs-attach-card">
+                 <div class="bs-attach-head">
+                   <span><code>${escapeHtml(p.code)}</code> &mdash; ${escapeHtml(p.desc)}</span>
+                   <span style="font-size:10.5px;color:var(--text-muted);font-weight:500;">${escapeHtml(meta)}</span>
+                 </div>
+                 ${body}
+               </div>
+             `;
+           }).join("")}
+         </div>`
+      : "";
 
     return `
       <div class="bs-station-page">
@@ -595,6 +632,7 @@
           </thead>
           <tbody>${rowsHtml}</tbody>
         </table>
+        ${attachHtml}
       </div>
     `;
   }

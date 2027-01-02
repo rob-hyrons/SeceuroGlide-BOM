@@ -105,36 +105,51 @@
 
     (drawerState.customLines || []).forEach(cl => {
       if (!cl.enabled) return;
-      zones.accessories.push({
+      const item = {
         isCustom: true,
+        customId: cl.id,
         code: cl.code || "CUSTOM",
         desc: cl.desc || "Custom Item",
         qty: cl.qty,
-        lenMm: 0,
+        lenMm: Number(cl.lenMm) || 0,
         weightKg: 0,
-        zone: "Accessories",
-        group: "Custom"
-      });
+        zone: cl.zone || "Accessories",
+        group: "Custom",
+        attachment: cl.attachment || null
+      };
+      const z = String(item.zone).toLowerCase();
+      if (/axle|box|motor|brake/.test(z)) zones.axle.push(item);
+      else if (/curtain|slat|bottom/.test(z)) zones.curtain.push(item);
+      else if (/guide|angle|channel/.test(z)) zones.guide.push(item);
+      else zones.accessories.push(item);
     });
 
     return zones;
   }
 
   function renderZoneCardHtml(title, cssClass, targetZone, items, imagesOnly, editActive) {
-    const filtered = imagesOnly ? items.filter(it => StockHub.hasPartImage(it.code)) : items;
+    const filtered = imagesOnly
+      ? items.filter(it => (it.isCustom && it.attachment && (it.attachment.dataUrl || it.attachment.pageImages?.length)) || StockHub.hasPartImage(it.code))
+      : items;
+
     const zoneWeightKg = filtered.reduce((sum, it) => sum + (Number(it.weightKg) || 0), 0);
     const weightBadge = zoneWeightKg > 0 ? `${zoneWeightKg.toFixed(2)} kg &bull; ` : "";
 
     const tilesHtml = filtered.length
       ? filtered.map(it => {
           const code = String(it.code || "").trim();
-          const imgSrc = StockHub.getPartImageSrc(code);
+          const customThumb = it.isCustom && it.attachment
+            ? (it.attachment.isPdf ? (it.attachment.pageImages && it.attachment.pageImages[0]) : it.attachment.dataUrl)
+            : "";
+          const imgSrc = customThumb || StockHub.getPartImageSrc(code);
           const lenText = it.lenMm ? ` • ${Math.round(it.lenMm)}mm` : "";
           const wtVal = Number(it.weightKg) || 0;
           const wtText = wtVal > 0 ? ` • ${wtVal.toFixed(2)}kg` : "";
           const mediaHtml = imgSrc
             ? `<img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(code)}" draggable="false" />`
-            : `<span class="zone-part-noimg">No Image</span>`;
+            : (it.isCustom && it.attachment?.isPdf
+                ? `<span style="font-size:24px;">&#128196;</span>`
+                : `<span class="zone-part-noimg">No Image</span>`);
 
           const canEdit = editActive && !!it.recipeRow;
           const delBtn = canEdit
@@ -147,6 +162,7 @@
               ${canEdit ? 'draggable="true"' : ""}
               data-part-code="${escapeHtml(code)}"
               data-line-key="${escapeHtml(it.lineKey || "")}"
+              data-custom-id="${it.isCustom ? it.customId : ""}"
               title="${canEdit ? "Drag to move zone, click × to delete, or click tile for details" : `${escapeHtml(code)} — ${escapeHtml(it.desc)}`}">
               ${delBtn}
               <div class="zone-part-img-box">${mediaHtml}</div>
@@ -375,6 +391,14 @@
 
     const tile = e.target.closest("[data-part-code]");
     if (tile) {
+      const custId = parseInt(tile.dataset.customId, 10);
+      if (!isNaN(custId)) {
+        const cl = SWS.state.drawerState.customLines.find(c => c.id === custId);
+        if (cl && cl.attachment && SWS.Drawer?.openCustomAttachmentPreview) {
+          SWS.Drawer.openCustomAttachmentPreview(cl);
+          return;
+        }
+      }
       const code = tile.dataset.partCode;
       const line = SWS.state.selectedCell?.result?.lines?.find(l => l.code === code) || null;
       StockHub.openPartModal(code, line);
