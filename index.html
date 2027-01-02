@@ -4,8 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SWS Multi-Product Door BOM &amp; Pricing Matrix</title>
-  <link rel="stylesheet" href="styles.css?v=3" />
+  <link rel="stylesheet" href="styles.css?v=4" />
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 </head>
 <body>
 <div class="app">
@@ -467,6 +468,87 @@
   </div>
 </div>
 
+<!-- Add / Edit Custom Line Modal -->
+<div class="modal-backdrop" id="customLineModal">
+  <div class="modal-card" style="width:620px;">
+    <div class="modal-header">
+      <h3 id="customLineModalTitle">Add Special / Custom BOM Line</h3>
+      <button type="button" class="btn btn-dark" id="closeCustomLineModalBtn">&times;</button>
+    </div>
+    <form id="customLineForm" class="modal-body" style="gap:12px;">
+      <div class="rec-form-grid">
+        <div class="rec-field">
+          <label for="clZone">Build Zone (For Build Sheet)</label>
+          <select id="clZone">
+            <option value="Axle & Box">Axle &amp; Box</option>
+            <option value="Curtain">Curtain</option>
+            <option value="Guides">Guides</option>
+            <option value="Accessories" selected>Accessories</option>
+          </select>
+        </div>
+        <div class="rec-field">
+          <label for="clCode">Stock / Part Code</label>
+          <input type="text" id="clCode" list="stockHubCodeList" placeholder="e.g. SPECIAL-01 or Stock Code" />
+        </div>
+        <div class="rec-field rec-span-2">
+          <label for="clDesc">Description</label>
+          <input type="text" id="clDesc" placeholder="Description of special part" required />
+        </div>
+        <div class="rec-field">
+          <label for="clQty">Quantity</label>
+          <input type="number" id="clQty" value="1" min="0" step="1" required />
+        </div>
+        <div class="rec-field">
+          <label for="clLenMm">Cut Length (mm, 0 = none)</label>
+          <input type="number" id="clLenMm" value="0" min="0" step="1" />
+        </div>
+        <div class="rec-field">
+          <label for="clCostMode">Cost Basis</label>
+          <select id="clCostMode">
+            <option value="per_each">&pound; Each</option>
+            <option value="per_m">&pound; Per Metre (uses Cut Length)</option>
+          </select>
+        </div>
+        <div class="rec-field">
+          <label for="clCost">Unit Cost (&pound;)</label>
+          <input type="number" id="clCost" value="0" min="0" step="0.01" required />
+        </div>
+        <div class="rec-field">
+          <label for="clRuleTag">Rule Tag</label>
+          <select id="clRuleTag">
+            <option value="Custom">Custom</option>
+            <option value="F">F (Fixed)</option>
+            <option value="W">W (Width)</option>
+            <option value="H">H (Height)</option>
+            <option value="W/H">W/H (Width &amp; Height)</option>
+          </select>
+        </div>
+        <div class="rec-field">
+          <label for="clRules">Rule / Build Instruction (optional)</label>
+          <input type="text" id="clRules" placeholder="e.g. Drill 2x 8mm holes, fit left side" />
+        </div>
+        <div class="rec-field rec-span-2">
+          <label for="clNotes">Notes (shown on Build Sheet)</label>
+          <input type="text" id="clNotes" placeholder="Optional workshop / packing notes" />
+        </div>
+        <div class="rec-field rec-span-2">
+          <label for="clFileInput">Attach Drawing / Document (Image or PDF for Build Paperwork)</label>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <input type="file" id="clFileInput" accept="image/*,.pdf,application/pdf" style="font-size:12px;" />
+            <button type="button" class="btn hidden" id="clRemoveAttachBtn" style="padding:3px 8px;font-size:11px;">Remove Attachment</button>
+          </div>
+          <div id="clAttachPreview" class="cl-attach-preview hidden"></div>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:6px;border-top:1px solid var(--border-light);">
+        <button type="button" class="btn" id="cancelCustomLineBtn">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="saveCustomLineBtn">+ Add Custom Line</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <datalist id="stockHubCodeList"></datalist>
 
 <div id="tooltip"></div>
@@ -479,10 +561,10 @@
 <script src="js/recipe-loader.js?v=3"></script>
 <script src="js/bom-engine.js?v=3"></script>
 <script src="js/ui-admin.js?v=2"></script>
-<script src="js/bom-image-layout.js?v=3"></script>
-<script src="js/ui-drawer.js?v=1"></script>
+<script src="js/bom-image-layout.js?v=4"></script>
+<script src="js/ui-drawer.js?v=2"></script>
 <script src="js/ui-core.js?v=2"></script>
 <script src="js/ui-compare.js?v=1"></script>
-<script src="js/ui-build-sheets.js?v=1"></script>
+<script src="js/ui-build-sheets.js?v=2"></script>
 </body>
 </html>
