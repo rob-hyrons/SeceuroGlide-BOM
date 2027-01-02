@@ -55,6 +55,7 @@
           label: grp.name,
           pricePerM: grp.avgPrice,
           stockStepMm: grp.stockStepMm,
+          isRollformer: !!grp.isRollformer,
           unitWeight: rep ? rep.unitWeight : 0
         };
       }
@@ -69,6 +70,7 @@
           label: `${hit.displayColour} (${hit.code})`,
           pricePerM: hit.pricePerM,
           stockStepMm: hit.stockStepMm,
+          isRollformer: !!hit.isRollformer,
           unitWeight: hit.unitWeight
         };
       }
@@ -83,6 +85,7 @@
       label: defCode ? `Default (${defCode})` : "Default Slat",
       pricePerM: resolved.unitCost,
       stockStepMm: Math.round((lenM * 1000) / 2),
+      isRollformer: false,
       unitWeight: defEntry ? defEntry.unitWeight : 0
     };
   }
@@ -111,7 +114,11 @@
     const baseSel = resolveSlatSelection(prod);
     const selOpt = SWS.state.selectedSlatOption || "default";
     if (selOpt.startsWith("group:")) {
-      return Object.assign({ isRollformer: false, barMm: baseSel.stockStepMm * 2, tooShort: false }, baseSel);
+      return Object.assign({
+        isRollformer: !!baseSel.isRollformer,
+        barMm: baseSel.isRollformer ? 0 : (baseSel.stockStepMm * 2),
+        tooShort: false
+      }, baseSel);
     }
 
     const activeSlats = SWS.state.slatList || [];
@@ -135,7 +142,9 @@
 
     if (!candidates.length && baseEntry) {
       const lenM = baseEntry.lengthM > 1 ? baseEntry.lengthM : (StockHub.extractStockLengthM ? StockHub.extractStockLengthM(baseEntry.desc) : 0);
-      const isRf = baseEntry.code === "SL770WH" || /roll\s*former|rollformer|coil/i.test(baseEntry.desc);
+      const isRen = /renolit/i.test(baseEntry.desc);
+      const isCts = /cut\s*to\s*size/i.test(baseEntry.desc);
+      const isRf = (!isRen && (baseEntry.code === "SL770WH" || /roll\s*former|rollformer|coil/i.test(baseEntry.desc))) || (isRen && isCts);
       candidates = [{
         code: baseSel.code,
         desc: baseEntry.desc,
@@ -262,7 +271,9 @@
       torqueNm: 0,
       hasSafetyBrake: false,
       hasSbShaft: false,
-      guideNeedsPC: true
+      guideNeedsPC: true,
+      hoodNeedsPC: true,
+      bottomNeedsPC: true
     });
 
     // 1. Box / Endplate lookup
@@ -289,7 +300,7 @@
     ctx.axleLen = Math.max(0, Math.round(Expr.evalNum(prod.axle_len_formula, ctx, inputW)));
     ctx.axleLength = ctx.axleLen;
 
-    // 3. Estimate curtain weight & torque (auto-picking best slat bar length for curtainW)
+    // 3. Estimate curtain weight & torque
     const slatSel = resolveBestSlatForCurtain(prod, ctx.slatQty, ctx.curtainW);
     if (slatSel.tooShort) {
       return { valid: false, reason: `exceeds_slat_width (max ${slatSel.barMm}mm)`, w: inputW, h: inputH };
@@ -352,17 +363,25 @@
     // 6. Evaluate BOM Recipe Rows
     const prodRecipeRows = (recipes.bomRecipes || []).filter(r => r.product_id === prod.product_id || r.product_id === "*");
 
-    // Pre-resolve @GUIDE:PROFILE:MILLCODE tokens so ctx.guideNeedsPC is ready regardless of row order
-    const guideTokenMap = {};
-    if (StockHub.findGuideCandidates) {
+    // Pre-resolve @GUIDE:, @HOOD:, @BOTTOM: tokens so *NeedsPC flags are ready regardless of row order
+    const profileTokenMap = {};
+    if (StockHub.findProfileCandidates) {
       for (const row of prodRecipeRows) {
-        if (row.stock_code.startsWith("@GUIDE:") && Expr.evalBool(row.condition, ctx)) {
-          const parts = row.stock_code.split(":");
+        if (!Expr.evalBool(row.condition, ctx)) continue;
+        const sc = row.stock_code;
+        if (sc.startsWith("@GUIDE:") || sc.startsWith("@HOOD:") || sc.startsWith("@BOTTOM:")) {
+          const parts = sc.split(":");
+          const tokType = parts[0];
           const profKw = parts[1] || "";
           const millDef = parts[2] || "";
-          const match = StockHub.findGuideCandidates(profKw, millDef, SWS.state.selectedSlatOption, slatSel.code);
-          guideTokenMap[row.stock_code] = match;
-          ctx.guideNeedsPC = match.needsPC;
+          const partType = tokType === "@HOOD" ? "hood" : (tokType === "@BOTTOM" ? "bottom" : "guide");
+          const match = StockHub.findProfileCandidates(
+            profKw, millDef, partType, SWS.state.selectedSlatOption, slatSel.code, prod.slat_filter_keyword
+          );
+          profileTokenMap[sc] = match;
+          if (partType === "guide") ctx.guideNeedsPC = match.needsPC;
+          else if (partType === "hood") ctx.hoodNeedsPC = match.needsPC;
+          else if (partType === "bottom") ctx.bottomNeedsPC = match.needsPC;
         }
       }
     }
@@ -377,8 +396,8 @@
       if (!Expr.evalBool(row.condition, ctx)) return;
 
       let candidateCodes;
-      if (guideTokenMap[row.stock_code]) {
-        candidateCodes = guideTokenMap[row.stock_code].codes;
+      if (profileTokenMap[row.stock_code]) {
+        candidateCodes = profileTokenMap[row.stock_code].codes;
       } else {
         const rawResolved = tokenMap[row.stock_code] !== undefined ? tokenMap[row.stock_code] : row.stock_code;
         candidateCodes = String(rawResolved || "").split("|").map(s => s.trim().toUpperCase()).filter(Boolean);

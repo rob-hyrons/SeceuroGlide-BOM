@@ -45,9 +45,10 @@
         : "Unlock Admin Mode (PIN required)";
     }
 
-    if (!unlocked) {
+if (!unlocked) {
       const recipesTab = document.querySelector('.tab-btn[data-tab="recipesPanel"]');
-      if (recipesTab && recipesTab.classList.contains("active")) {
+      const slatTab = document.querySelector('.tab-btn[data-tab="slatManagerPanel"]');
+      if ((recipesTab && recipesTab.classList.contains("active")) || (slatTab && slatTab.classList.contains("active"))) {
         document.querySelector('.tab-btn[data-tab="matrixPanel"]')?.click();
       }
     }

@@ -513,13 +513,14 @@
     `;
   }
 
-  function refreshAll() {
+function refreshAll() {
     updateStatusBadge();
     populateProductSelect();
     renderDynamicOptions();
     populateSlatColourDropdown();
     renderRecipesInspector();
     renderStockInspector();
+    if (SWS.SlatManager && SWS.SlatManager.render) SWS.SlatManager.render();
     renderMatrix();
   }
 
@@ -614,7 +615,7 @@
   });
 
   // Toolbar & Matrix Event wiring
-  document.getElementById("productSelect").addEventListener("change", e => {
+document.getElementById("productSelect").addEventListener("change", e => {
     SWS.state.activeProductId = e.target.value;
     SWS.state.selectedCell = null;
     document.getElementById("bomDrawer").classList.add("hidden");
@@ -622,6 +623,7 @@
     populateSlatColourDropdown();
     renderRecipesInspector();
     renderStockInspector();
+    if (SWS.SlatManager && SWS.SlatManager.render) SWS.SlatManager.render();
     renderMatrix();
   });
 

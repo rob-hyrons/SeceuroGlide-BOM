@@ -16,6 +16,8 @@
 
   let activeModalPdfUrl = "";
 
+  const ROLLFORMER_SLAT_CODES = new Set(["SL770WH"]);
+
   function isPerMetreText(text) {
     const s = String(text || "").trim();
     if (!s) return false;
@@ -161,7 +163,6 @@
     }
   }
 
-  // Emergency local Excel stock parser
   function findStockSheetInfo(wb) {
     for (const name of (wb.SheetNames || [])) {
       const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: "" });
@@ -302,6 +303,13 @@
     const packQty = entry.packQty || extractPackCount(entry.cfName) || extractPackCount(entry.stockType) || extractPackCount(entry.desc);
     const mode = String(unitMode || "auto").toLowerCase();
 
+    if (mode === "direct_m") {
+      return {
+        unitCost: Math.round(totalGBP * 1000000) / 1000000,
+        note: `Direct per m (£${totalGBP.toFixed(2)}/m)`
+      };
+    }
+
     if (mode !== "whole_pack" && mode !== "per_m" && packQty > 1) {
       return {
         unitCost: Math.round((totalGBP / packQty) * 1000000) / 1000000,
@@ -310,7 +318,7 @@
     }
 
     if (mode === "per_m") {
-      const perMetre = isPerMetreText(entry.cfDesc || entry.stockType) && !(entry.lengthM > 1);
+      const perMetre = isPerMetreText(entry.cfDesc || entry.stockType);
       if (perMetre) {
         return { unitCost: totalGBP, note: `Per metre (£${totalGBP.toFixed(2)}/m)` };
       }
@@ -341,6 +349,40 @@
     return q * entry.unitWeight;
   }
 
+  const COLOUR_RULES = [
+    { key: "mill",        re: /\b(?:mill(?:\s*finish)?|unpainted|raw)\b/i },
+    { key: "silver_grey", re: /\b(?:9006|9007|7035|7038|white\s*alum|silver|light\s*grey|agate)\b/i },
+    { key: "white",       re: /\b(?:9016|9010|traffic\s*white|white)\b/i },
+    { key: "cream",       re: /\b(?:9001|cream)\b/i },
+    { key: "graphite",    re: /\b(?:7024|graphite)\b/i },
+    { key: "anthracite",  re: /\b(?:7016|anthracite(?:\s*grey)?)\b/i },
+    { key: "black",       re: /\b(?:9005|jet\s*black|black)\b/i },
+    { key: "chartwell",   re: /\bchartwell\b/i },
+    { key: "rosewood",    re: /\b(?:rosewood|mahogany)\b/i },
+    { key: "oak",         re: /\b(?:golden\s*oak|irish\s*oak|oak)\b/i },
+    { key: "dark_brown",  re: /\b(?:8014|8017|8019[a-z]?|dark\s*brown|brown)\b/i },
+    { key: "green",       re: /\b(?:6005|6009|moss\s*green|fir\s*green|racing\s*green|green)\b/i },
+    { key: "burgundy",    re: /\b(?:3004|3005|burgundy|claret|wine\s*red)\b/i },
+    { key: "blue",        re: /\b(?:5011|5003|5010|navy|steel\s*blue|blue)\b/i }
+  ];
+
+  function extractCanonicalColour(desc, code) {
+    const cleanDesc = String(desc || "")
+      .replace(/\b(?:uph\d+|cd\d+|rv\d+|gu\d+|sl\d+)\b/gi, " ")
+      .replace(/\b\d+(?:\.\d+)?\s*m\b(?!m)/gi, " ");
+    for (const rule of COLOUR_RULES) {
+      if (rule.re.test(cleanDesc)) return rule.key;
+    }
+    const c = String(code || "").trim().toUpperCase();
+    if (/WH$/.test(c)) return "white";
+    if (/CR$/.test(c)) return "cream";
+    if (/AN$/.test(c)) return "anthracite";
+    if (/BK$|BL$/.test(c)) return "black";
+    if (/BR$|DB$/.test(c)) return "dark_brown";
+    if (/GR$/.test(c)) return "anthracite";
+    return "";
+  }
+
   function cleanSlatColourName(desc, keyword) {
     const kwRegex = keyword ? new RegExp("\\b" + keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "gi") : null;
     let s = String(desc || "");
@@ -358,156 +400,244 @@
     }).join(" ");
   }
 
-  function getSlatsForKeyword(keyword) {
+  function getDefaultTiersForKeyword(keyword) {
+    const kw = String(keyword || "").trim().toUpperCase();
+    return [
+      { keyword: kw, row_type: "TIER", id_or_code: "G_RF",  label: "Rollformer (In-House)", min_price: 0,    max_price: 999, notes: "rollformer" },
+      { keyword: kw, row_type: "TIER", id_or_code: "G_REN", label: "Renolit / Woodgrain",   min_price: 0,    max_price: 999, notes: "renolit" },
+      { keyword: kw, row_type: "TIER", id_or_code: "G_T1",  label: "Tier 1 — Standard",     min_price: 0,    max_price: 1.75, notes: "tier" },
+      { keyword: kw, row_type: "TIER", id_or_code: "G_T2",  label: "Tier 2 — Mid",          min_price: 1.75, max_price: 2.25, notes: "tier" },
+      { keyword: kw, row_type: "TIER", id_or_code: "G_T3",  label: "Tier 3 — Special",      min_price: 2.25, max_price: 3.00, notes: "tier" },
+      { keyword: kw, row_type: "TIER", id_or_code: "G_T4",  label: "Tier 4 — Premium",      min_price: 3.00, max_price: 999, notes: "tier" }
+    ];
+  }
+
+  function getSlatConfigRows(keyword) {
+    const kw = String(keyword || "").trim().toUpperCase();
+    const all = (SWS.state.recipes && SWS.state.recipes.slatGroups) || [];
+    const tierRows = all.filter(r => r.keyword === kw && r.row_type === "TIER");
+    const slatRows = all.filter(r => r.keyword === kw && r.row_type === "SLAT");
+    return {
+      tiers: tierRows.length ? tierRows : getDefaultTiersForKeyword(kw),
+      slatOverrides: slatRows
+    };
+  }
+
+  function getAllRawSlatsForKeyword(keyword) {
     const kw = String(keyword || "").trim();
-    if (!kw) return { slats: [], groups: [] };
-
+    if (!kw) return [];
     const kwRe = new RegExp(kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*"), "i");
-    const slats = [];
+    const { slatOverrides } = getSlatConfigRows(kw);
+    const ovMap = new Map(slatOverrides.map(r => [r.id_or_code, r]));
 
+    const slats = [];
     for (const entry of SWS.state.stockList) {
       if (!kwRe.test(entry.desc)) continue;
-      const isNonSlat = /\b(?:end\s*lock|endlock|sample|staple|rivet|brush|guide|box|label|flyer|switch)\b/i.test(entry.desc)
-        || /^(?:EL|MK|WI|GU|BX|AX|BS|EC|MT)/i.test(entry.code);
+      const isNonSlat = /\b(?:end\s*lock|endlock|sample|staple|rivet|brush|guide|box|label|decal|flyer|switch)\b/i.test(entry.desc)
+        || /^(?:EL|MK|WI|GU|BX|AX|BS|EC|MT|LA)/i.test(entry.code);
       if (isNonSlat) continue;
       if (!entry.allowPo) continue;
       if (entry.format === "legacy" && entry.inStock !== undefined && entry.inStock <= 0) continue;
       if (!(entry.costEach > 0)) continue;
 
-const resolved = resolveUnitCost(entry, "per_m");
+      const resolved = resolveUnitCost(entry, "per_m");
       const parsedLenM = extractStockLengthM(entry.desc);
-      const isRollformer = /roll\s*former|rollformer|coil/i.test(entry.desc) ||
-        (isPerMetreText(entry.cfDesc || entry.stockType) && !(entry.lengthM > 1) && !(parsedLenM > 0));
-      const stockLenM = isRollformer ? 0 : (entry.lengthM > 1 ? entry.lengthM : (parsedLenM > 0 ? parsedLenM : 0));
-      const barMm = isRollformer ? 0 : (stockLenM > 0 ? Math.round(stockLenM * 1000) : 7000);
+      const isRenolit = /renolit/i.test(entry.desc);
+      const isCutToSize = /cut\s*to\s*size/i.test(entry.desc);
+      const isRollformerCoil = !isRenolit && (
+        ROLLFORMER_SLAT_CODES.has(entry.code) ||
+        /roll\s*former|rollformer|coil/i.test(entry.desc) ||
+        (isPerMetreText(entry.cfDesc || entry.stockType) && !(entry.lengthM > 1) && !(parsedLenM > 0))
+      );
+
+      // Rollformer OR Renolit ordered Cut-to-Size has 0 bar-cut waste
+      const noWaste = isRollformerCoil || (isRenolit && isCutToSize);
+      const slatCategory = isRenolit ? "renolit" : (isRollformerCoil ? "rollformer" : "standard");
+      const stockLenM = noWaste ? 0 : (entry.lengthM > 1 ? entry.lengthM : (parsedLenM > 0 ? parsedLenM : 7));
+      const barMm = noWaste ? 0 : Math.round(stockLenM * 1000);
       const stockStepMm = barMm > 0 ? Math.round(barMm / 2) : 0;
 
+      const ov = ovMap.get(entry.code);
       slats.push({
         code: entry.code,
         desc: entry.desc,
         colourName: cleanSlatColourName(entry.desc, kw),
         canonicalColour: extractCanonicalColour(entry.desc, entry.code),
-        isRollformer,
+        slatCategory,
+        isRollformer: noWaste,
+        isCutToSize,
         stockLenM,
         barMm,
         stockStepMm,
         pricePerM: resolved.unitCost,
-        unitWeight: entry.unitWeight
+        unitWeight: entry.unitWeight,
+        excluded: ov ? !!ov.excluded : false,
+        groupOverride: ov ? ov.group_id : "",
+        guideAlign: ov ? (ov.guide_align || "auto") : "auto",
+        hoodAlign: ov ? (ov.hood_align || "auto") : "auto",
+        bottomSlatAlign: ov ? (ov.bottom_slat_align || "auto") : "auto"
       });
     }
 
     const nameCounts = {};
     slats.forEach(s => { nameCounts[s.colourName] = (nameCounts[s.colourName] || 0) + 1; });
     slats.forEach(s => {
-      const lenTag = s.isRollformer ? "Rollformer" : (s.stockLenM > 0 ? `${s.stockLenM}m` : "7m");
+      const lenTag = s.isCutToSize ? "Cut To Size" : (s.isRollformer ? "Rollformer" : `${s.stockLenM}m`);
       s.displayColour = nameCounts[s.colourName] > 1 ? `${s.colourName} (${lenTag})` : s.colourName;
     });
 
     slats.sort((a, b) => a.pricePerM - b.pricePerM);
+    return slats;
+  }
 
-    const groups = [];
-    if (slats.length) {
-      let cur = [slats[0]];
-      let anchor = slats[0].pricePerM;
-      for (let i = 1; i < slats.length; i++) {
-        const s = slats[i];
-        const prev = slats[i - 1];
-        const jump = anchor > 0 ? (s.pricePerM - anchor) / anchor : 0;
-        if ((jump > 0.14 && (s.pricePerM - anchor) > 0.18) || (s.pricePerM - prev.pricePerM) > 0.30) {
-          groups.push(cur);
-          cur = [s];
-          anchor = s.pricePerM;
-        } else {
-          cur.push(s);
-        }
-      }
-      groups.push(cur);
+  function assignSlatToTier(slat, tiers) {
+    if (slat.groupOverride) {
+      const hit = tiers.find(t => t.id_or_code === slat.groupOverride);
+      if (hit) return hit;
     }
+    if (slat.slatCategory === "rollformer") {
+      const rf = tiers.find(t => t.notes === "rollformer" || t.id_or_code === "G_RF");
+      if (rf) return rf;
+    }
+    if (slat.slatCategory === "renolit") {
+      const ren = tiers.find(t => t.notes === "renolit" || t.id_or_code === "G_REN");
+      if (ren) return ren;
+    }
+    const priceTiers = tiers.filter(t => t.notes !== "rollformer" && t.notes !== "renolit");
+    const hit = priceTiers.find(t => slat.pricePerM >= t.min_price && slat.pricePerM <= t.max_price);
+    return hit || priceTiers[priceTiers.length - 1] || tiers[0];
+  }
 
-    const mappedGroups = groups.map((arr, idx) => {
+  function getSlatsForKeyword(keyword) {
+    const kw = String(keyword || "").trim();
+    if (!kw) return { slats: [], groups: [] };
+
+    const allSlats = getAllRawSlatsForKeyword(kw);
+    const activeSlats = allSlats.filter(s => !s.excluded);
+    const { tiers } = getSlatConfigRows(kw);
+
+    const bucketMap = new Map();
+    tiers.forEach(t => bucketMap.set(t.id_or_code, []));
+
+    activeSlats.forEach(s => {
+      const t = assignSlatToTier(s, tiers);
+      s.assignedGroupId = t ? t.id_or_code : "";
+      if (t) {
+        if (!bucketMap.has(t.id_or_code)) bucketMap.set(t.id_or_code, []);
+        bucketMap.get(t.id_or_code).push(s);
+      }
+    });
+
+    const mappedGroups = [];
+    tiers.forEach(t => {
+      const arr = bucketMap.get(t.id_or_code) || [];
+      if (!arr.length) return;
       const prices = arr.map(x => x.pricePerM);
       const minPrice = Math.min.apply(null, prices);
       const maxPrice = Math.max.apply(null, prices);
       const avgPrice = prices.reduce((a, b) => a + b, 0) / prices.length;
-      const tier = groups.length === 1
-        ? "All Active Colours"
-        : (idx === 0 ? "Standard Colours" : (idx === groups.length - 1 ? "Premium / Woodgrain" : `Mid Tier ${idx + 1}`));
-      return {
-        id: `G${idx + 1}`,
-        name: `Group ${idx + 1} — ${tier}`,
+      const allRollformer = arr.every(x => x.isRollformer);
+      const withBars = arr.find(x => x.stockStepMm > 0);
+      mappedGroups.push({
+        id: t.id_or_code,
+        name: t.label || t.id_or_code,
         slats: arr,
         minPrice,
         maxPrice,
         avgPrice,
-        stockStepMm: arr[0].stockStepMm
-      };
+        isRollformer: allRollformer,
+        stockStepMm: allRollformer ? 0 : (withBars ? withBars.stockStepMm : 3500)
+      });
     });
 
-    return { slats, groups: mappedGroups };
+    return { slats: activeSlats, groups: mappedGroups };
   }
 
-  const COLOUR_RULES = [
-    { key: "mill",        re: /\b(?:mill(?:\s*finish)?|unpainted|raw)\b/i },
-    { key: "silver_grey", re: /\b(?:9006|9007|7035|7038|white\s*alum|silver|light\s*grey|agate)\b/i },
-    { key: "white",       re: /\b(?:9016|9010|traffic\s*white|white)\b/i },
-    { key: "cream",       re: /\b(?:9001|cream)\b/i },
-    { key: "anthracite",  re: /\b(?:7016|anthracite(?:\s*grey)?)\b/i },
-    { key: "black",       re: /\b(?:9005|jet\s*black|black)\b/i },
-    { key: "chartwell",   re: /\bchartwell\b/i },
-    { key: "rosewood",    re: /\b(?:rosewood|mahogany)\b/i },
-    { key: "oak",         re: /\b(?:golden\s*oak|irish\s*oak|oak)\b/i },
-    { key: "dark_brown",  re: /\b(?:8014|8017|8019|dark\s*brown|brown)\b/i },
-    { key: "green",       re: /\b(?:6005|6009|moss\s*green|fir\s*green|racing\s*green|green)\b/i },
-    { key: "burgundy",    re: /\b(?:3004|3005|burgundy|claret|wine\s*red)\b/i },
-    { key: "blue",        re: /\b(?:5011|5003|5010|navy|steel\s*blue|blue)\b/i }
-  ];
-
-  function extractCanonicalColour(desc, code) {
-    const cleanDesc = String(desc || "")
-      .replace(/\b(?:uph\d+|cd\d+|rv\d+|gu\d+|sl\d+)\b/gi, " ")
-      .replace(/\b\d+(?:\.\d+)?\s*m\b(?!m)/gi, " ");
-    for (const rule of COLOUR_RULES) {
-      if (rule.re.test(cleanDesc)) return rule.key;
-    }
-    const c = String(code || "").trim().toUpperCase();
-    if (/WH$/.test(c)) return "white";
-    if (/CR$/.test(c)) return "cream";
-    if (/AN$/.test(c)) return "anthracite";
-    if (/BK$/.test(c)) return "black";
-    if (/BR$/.test(c)) return "dark_brown";
-    return "";
+  function getSlatAlignment(slatFilterKeyword, slatCode, partType) {
+    const { slatOverrides } = getSlatConfigRows(slatFilterKeyword || "");
+    const ov = slatOverrides.find(r => r.id_or_code === String(slatCode || "").trim().toUpperCase());
+    if (!ov) return "auto";
+    if (partType === "hood") return ov.hood_align || "auto";
+    if (partType === "bottom") return ov.bottom_slat_align || "auto";
+    return ov.guide_align || "auto";
   }
 
-  function findGuideCandidates(profileKeyword, millCode, selectedSlatOpt, slatCode) {
+  function findProfileCandidates(profileKeyword, millCode, partType, selectedSlatOpt, slatCode, slatFilterKeyword) {
     const fallback = String(millCode || "").trim().toUpperCase();
     const prof = String(profileKeyword || "").trim();
     const profRe = prof ? new RegExp(prof.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") : null;
 
-    // Collated Colour Group selected -> cannot guarantee a pre-coated colour -> default to Mill + PC
-    let targetColour = "";
-    if (!String(selectedSlatOpt || "").startsWith("group:")) {
-      const slatEntry = getStockEntry(slatCode);
-      if (slatEntry) targetColour = extractCanonicalColour(slatEntry.desc, slatEntry.code);
+    const typeFilter = e => {
+      if (!e.allowPo || !(e.costEach > 0)) return false;
+      if (/^(?:MK|NOTE|WI|EL|MT|EC|LA)/i.test(e.code)) return false;
+      if (/\b(?:sample|spacer|note|pc\s*cost|brush|insert|cap|block|endlock|decal)\b/i.test(e.desc)) return false;
+      if (partType === "guide") {
+        if (/^(?:BS|BX)/i.test(e.code)) return false;
+        return /\bguide\s*rail|guiderail\b/i.test(e.desc) || /^GU/i.test(e.code);
+      }
+      if (partType === "hood") {
+        if (/^(?:BS|GU)/i.test(e.code)) return false;
+        return /^BX/i.test(e.code) || /\bbox\b|\bhood\b/i.test(e.desc);
+      }
+      if (partType === "bottom") {
+        if (/^(?:GU|BX)/i.test(e.code)) return false;
+        return /^BS/i.test(e.code) || /\bbottom\b/i.test(e.desc);
+      }
+      return true;
+    };
+
+    const allMatches = profRe
+      ? SWS.state.stockList.filter(e => profRe.test(e.desc) && typeFilter(e))
+      : [];
+
+    // Collated Colour Group selected -> default to Mill + PC
+    if (String(selectedSlatOpt || "").startsWith("group:")) {
+      const mills = allMatches.filter(g => extractCanonicalColour(g.desc, g.code) === "mill").map(g => g.code);
+      const millCodes = mills.length ? Array.from(new Set([fallback, ...mills].filter(Boolean))) : (fallback ? [fallback] : []);
+      return { codes: millCodes, needsPC: true, matchedColour: "mill" };
     }
 
-    const allGuides = profRe ? SWS.state.stockList.filter(e => {
-      if (!profRe.test(e.desc)) return false;
-      if (!e.allowPo || !(e.costEach > 0)) return false;
-      if (/^(?:BS|MK|NOTE|WI|EL|MT|EC)/i.test(e.code)) return false;
-      if (/\b(?:sample|spacer|note|pc\s*cost|brush|insert|cap|block|endlock|slat|lath)\b/i.test(e.desc)) return false;
-      return /\bguide\s*rail|guiderail\b/i.test(e.desc) || /^GU/i.test(e.code);
-    }) : [];
+    // Check explicit alignment override from Slat_Groups
+    const alignVal = getSlatAlignment(slatFilterKeyword, slatCode, partType);
 
+    if (alignVal && alignVal.toLowerCase() !== "auto") {
+      if (alignVal.toLowerCase() === "mill") {
+        const mills = allMatches.filter(g => extractCanonicalColour(g.desc, g.code) === "mill").map(g => g.code);
+        const millCodes = mills.length ? Array.from(new Set([fallback, ...mills].filter(Boolean))) : (fallback ? [fallback] : []);
+        return { codes: millCodes, needsPC: true, matchedColour: "mill" };
+      }
+
+      // Direct stock code override?
+      const directEntry = getStockEntry(alignVal);
+      if (directEntry) {
+        const isMillDirect = extractCanonicalColour(directEntry.desc, directEntry.code) === "mill";
+        return { codes: [directEntry.code], needsPC: isMillDirect, matchedColour: alignVal };
+      }
+
+      // Canonical colour override (e.g. "dark_brown", "white", "anthracite")
+      const coatedByAlign = allMatches.filter(g => extractCanonicalColour(g.desc, g.code) === alignVal.toLowerCase());
+      if (coatedByAlign.length) {
+        return { codes: coatedByAlign.map(g => g.code), needsPC: false, matchedColour: alignVal };
+      }
+    }
+
+    // Auto match using slat's canonical colour
+    const slatEntry = getStockEntry(slatCode);
+    const targetColour = slatEntry ? extractCanonicalColour(slatEntry.desc, slatEntry.code) : "";
     if (targetColour && targetColour !== "mill") {
-      const coated = allGuides.filter(g => extractCanonicalColour(g.desc, g.code) === targetColour);
+      const coated = allMatches.filter(g => extractCanonicalColour(g.desc, g.code) === targetColour);
       if (coated.length) {
         return { codes: coated.map(g => g.code), needsPC: false, matchedColour: targetColour };
       }
     }
 
-    const mills = allGuides.filter(g => extractCanonicalColour(g.desc, g.code) === "mill").map(g => g.code);
+    const mills = allMatches.filter(g => extractCanonicalColour(g.desc, g.code) === "mill").map(g => g.code);
     const millCodes = mills.length ? Array.from(new Set([fallback, ...mills].filter(Boolean))) : (fallback ? [fallback] : []);
     return { codes: millCodes, needsPC: true, matchedColour: "mill" };
+  }
+
+  function findGuideCandidates(profileKeyword, millCode, selectedSlatOpt, slatCode, slatFilterKeyword) {
+    return findProfileCandidates(profileKeyword, millCode, "guide", selectedSlatOpt, slatCode, slatFilterKeyword);
   }
 
   function hasPartImage(code) {
@@ -588,6 +718,7 @@ const resolved = resolveUnitCost(entry, "per_m");
 
   SWS.StockHub = {
     HUB_BASE_URL,
+    COLOUR_RULES,
     loadAll,
     isStockWorkbook,
     parseStockWorkbook,
@@ -595,8 +726,12 @@ const resolved = resolveUnitCost(entry, "per_m");
     resolveUnitCost,
     computeWeightKg,
     getSlatsForKeyword,
+    getAllRawSlatsForKeyword,
+    getSlatConfigRows,
+    assignSlatToTier,
     extractStockLengthM,
     extractCanonicalColour,
+    findProfileCandidates,
     findGuideCandidates,
     hasPartImage,
     getPartImageSrc,
